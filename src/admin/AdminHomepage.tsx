@@ -336,8 +336,8 @@ export const AdminHomepage: React.FC = () => {
         {[
           { id: 'hero', label: '1. Hero Banner', icon: Sparkles },
           { id: 'spotlight', label: '2. Weekly Spotlight', icon: Flame },
-          { id: 'signature', label: '3. Signature Fragrances', icon: Star },
-          { id: 'bestsellers', label: '4. Bestsellers Carousel', icon: Layers },
+          { id: 'bestsellers', label: '3. Bestsellers Carousel', icon: Layers },
+          { id: 'signature', label: '4. Signature Fragrances', icon: Star },
           { id: 'delights', label: '5. Scented Delights & Tiles', icon: ImageIcon },
           { id: 'specialties', label: '6. Extra 4 Photo Cards', icon: Layers },
           { id: 'bespoke', label: '7. Custom Studio Banner', icon: Compass },

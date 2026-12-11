@@ -547,6 +547,35 @@ export const HomePage: React.FC = () => {
       )}
 
       {/* ========================================================================= */}
+      {/* 2B. BRAND INSPIRATIONS & BESTSELLERS (React Bits Pro Skewed Carousel)     */}
+      {/* ========================================================================= */}
+      <section className="max-w-7xl mx-auto px-0 sm:px-6 lg:px-8 overflow-hidden">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-4 pb-4 border-b border-neutral-200 px-4 sm:px-0">
+          <div>
+            <h2 className="font-serif text-3xl sm:text-4xl text-black">
+              {content.bestsellers_section.title}
+            </h2>
+            <p className="text-sm text-neutral-600 font-light mt-1">
+              {content.bestsellers_section.subtitle}
+            </p>
+          </div>
+          <Link
+            to="/shop?filter=bestseller"
+            className="mt-4 sm:mt-0 text-xs uppercase tracking-widest text-black hover:text-neutral-600 flex items-center space-x-1.5 transition-colors font-semibold"
+          >
+            <span>{content.bestsellers_section.cta_text}</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+
+        {/* 3D Straight Square Carousel */}
+        <SkewedCarousel
+          products={bestsellers}
+          onQuickView={(p) => setQuickViewProduct(p)}
+        />
+      </section>
+
+      {/* ========================================================================= */}
       {/* 2.5 ATELIER SPECIALTIES (Optional 4 Cards Portal - Managed via Admin)     */}
       {/* ========================================================================= */}
       {content.specialties?.enabled && (
@@ -595,41 +624,12 @@ export const HomePage: React.FC = () => {
       )}
 
       {/* ========================================================================= */}
-      {/* 2B. SIGNATURE FRAGRANCES (Showcase Carousel + Shop-the-Look Hotspots)     */}
+      {/* 3. SIGNATURE FRAGRANCES (Showcase Carousel + Shop-the-Look Hotspots)      */}
       {/* ========================================================================= */}
       <SignatureFragrances
         config={content.signature_fragrances || initialHomepageContent.signature_fragrances!}
         products={products}
       />
-
-      {/* ========================================================================= */}
-      {/* 3. BRAND INSPIRATIONS & BESTSELLERS (React Bits Pro Skewed Carousel)      */}
-      {/* ========================================================================= */}
-      <section className="max-w-7xl mx-auto px-0 sm:px-6 lg:px-8 overflow-hidden">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-4 pb-4 border-b border-neutral-200 px-4 sm:px-0">
-          <div>
-            <h2 className="font-serif text-3xl sm:text-4xl text-black">
-              {content.bestsellers_section.title}
-            </h2>
-            <p className="text-sm text-neutral-600 font-light mt-1">
-              {content.bestsellers_section.subtitle}
-            </p>
-          </div>
-          <Link
-            to="/shop?filter=bestseller"
-            className="mt-4 sm:mt-0 text-xs uppercase tracking-widest text-black hover:text-neutral-600 flex items-center space-x-1.5 transition-colors font-semibold"
-          >
-            <span>{content.bestsellers_section.cta_text}</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </Link>
-        </div>
-
-        {/* 3D Straight Square Carousel */}
-        <SkewedCarousel
-          products={bestsellers}
-          onQuickView={(p) => setQuickViewProduct(p)}
-        />
-      </section>
 
       {/* ========================================================================= */}
       {/* 4. HANDPICKED SPECIALTIES (4 Squircle Category Showcase)                  */}
