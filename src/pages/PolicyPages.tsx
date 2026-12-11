@@ -91,7 +91,7 @@ export const PrivacyPolicyPage: React.FC = () => {
             Aleez Perfumes never collects, views, or stores your credit card numbers, debit card details, CVV codes, bank login credentials, or UPI PINs on any server.
           </p>
           <p className="text-xs text-neutral-600">
-            All transactions are routed directly through Razorpay, a PCI-DSS Level 1 compliant payment gateway audited according to international payment card industry standards. Razorpay utilizes 256-bit AES encryption and bank-grade tokenization.
+            All transactions are routed directly through PhonePe for Business Payment Gateway, a PCI-DSS Level 1 compliant payment gateway audited according to international payment card industry standards. PhonePe utilizes 256-bit AES encryption and bank-grade tokenization.
           </p>
         </section>
 
@@ -103,7 +103,7 @@ export const PrivacyPolicyPage: React.FC = () => {
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
             <div className="p-3.5 bg-white border border-neutral-200 rounded-xl space-y-1">
-              <strong className="text-black block">Razorpay Checkout SDK</strong>
+              <strong className="text-black block">PhonePe for Business Gateway</strong>
               <p className="text-neutral-600">
                 Role: Secure payment processing. Collects transaction authorization tokens. Zero marketing tracking.
               </p>
@@ -278,7 +278,7 @@ export const TermsPage: React.FC = () => {
             To preserve the uncontaminated purity of fine aromatic oils, prevent courier tampering, and maintain pristine bottle hygiene, Aleez Perfumes fulfills orders on a 100% advance prepaid basis only. We do not support Cash on Delivery (COD).
           </p>
           <p className="text-xs text-neutral-600">
-            Payments are secured via Razorpay. We support UPI (Google Pay, PhonePe, Paytm), Visa/Mastercard/RuPay cards, and direct Net Banking.
+            Payments are secured via PhonePe for Business. We support UPI (PhonePe, Google Pay, Paytm, BHIM), Visa/Mastercard/RuPay cards, and direct Net Banking.
           </p>
         </section>
 

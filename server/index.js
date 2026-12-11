@@ -4,13 +4,13 @@ import dotenv from 'dotenv';
 import crypto from 'crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import Razorpay from 'razorpay';
 import { createClient } from '@supabase/supabase-js';
 import { sendWelcomeEmail, sendOrderConfirmationEmail, sendAdminOrderNotificationEmail, sendRecoveryEmail, sendNewsletterWelcomeEmail, sendNewReleaseBroadcastEmail } from './emailService.js';
 import { sanitizeText, sanitizeEmail, sanitizePhone, sanitizePincode, sanitizeMultiline } from './sanitize.js';
 import { createShiprocketOrder, generateShippingLabel, trackShipment, getShiprocketToken, calculateShiprocketRates } from './shiprocketService.js';
 import { sendWhatsAppNotification, buildWhatsAppTemplate } from './whatsappService.js';
 import { globalApiLimiter, authLimiter, orderLimiter, emailLimiter, adminLimiter, reviewLimiter } from './rateLimit.js';
+import { getPhonePeConfig, testPhonePeConnection, initiatePhonePePayment, verifyPhonePeOrderStatus, verifyPhonePeWebhookAuth } from './phonepeService.js';
 
 dotenv.config();
 
@@ -94,18 +94,8 @@ if (supabaseUrl && supabaseServiceKey && !supabaseServiceKey.includes('mock_')) 
   supabase = createClient(supabaseUrl, supabaseServiceKey);
 }
 
-// Initialize Razorpay
-const razorpayKeyId = process.env.RAZORPAY_KEY_ID || 'rzp_test_aleezdemo123';
-const razorpaySecret = process.env.RAZORPAY_KEY_SECRET || 'secret_aleezdemo456';
-const isMockRazorpay = razorpayKeyId.includes('demo') || razorpayKeyId.includes('placeholder');
-
-let razorpayInstance = null;
-if (!isMockRazorpay) {
-  razorpayInstance = new Razorpay({
-    key_id: razorpayKeyId,
-    key_secret: razorpaySecret,
-  });
-}
+// Check PhonePe Business Gateway Config
+const initialPhonePeConfig = getPhonePeConfig();
 
 // Fallback in-memory product cache for server-side price validation if DB not connected
 const fallbackProducts = [
@@ -168,10 +158,32 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// --- 2. CREATE RAZORPAY ORDER (SECURE SERVER-SIDE PRICING & STOCK CHECK) ---
-app.post('/api/razorpay/create-order', orderLimiter, async (req, res) => {
+// --- 2. PHONEPE GATEWAY STATUS & CREATE CHECKOUT SESSION ---
+app.get('/api/phonepe/status', async (req, res) => {
   try {
-    const { items, customer, shippingAddress, couponCode, discountAmount } = req.body;
+    if (req.query.test === '1') {
+      const result = await testPhonePeConnection();
+      return res.json(result);
+    }
+    const cfg = getPhonePeConfig();
+    return res.json({
+      success: true,
+      isMock: cfg.isMock,
+      mode: cfg.mode,
+      env: cfg.env,
+    });
+  } catch (err) {
+    return res.status(400).json({
+      success: false,
+      isMock: getPhonePeConfig().isMock,
+      error: err.message || 'PhonePe gateway connection failed',
+    });
+  }
+});
+
+app.post('/api/phonepe/create-order', orderLimiter, async (req, res) => {
+  try {
+    const { items, customer, shippingAddress, couponCode, discountAmount, redirectBaseUrl, userId } = req.body;
 
     if (!items || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: 'Cart is empty or invalid.' });
@@ -405,27 +417,26 @@ app.post('/api/razorpay/create-order', orderLimiter, async (req, res) => {
     const finalTotal = Math.max(0, validatedSubtotal - validatedDiscount) + shippingCharge;
     const orderNumber = `ALZ-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
 
-    let razorpayOrderId = `order_mock_${Date.now()}`;
+    const reqOrigin = normalizeOrigin(redirectBaseUrl || req.headers.origin || 'https://www.aleezperfumes.in');
+    const safeBaseUrl =
+      staticAllowedOrigins.includes(reqOrigin) || /^https:\/\/aleez-perfumes[a-z0-9-]*\.vercel\.app$/.test(reqOrigin)
+        ? reqOrigin
+        : 'https://www.aleezperfumes.in';
+    const callbackUrl = `${safeBaseUrl}/phonepe-callback?merchantOrderId=${encodeURIComponent(orderNumber)}`;
 
-    if (!isMockRazorpay && razorpayInstance) {
-      const razorpayOrder = await razorpayInstance.orders.create({
-        amount: Math.round(finalTotal * 100), // amount in paisa
-        currency: 'INR',
-        receipt: orderNumber,
-        notes: {
-          customer_name: cleanCustomer.name,
-          customer_email: cleanCustomer.email,
-          customer_phone: cleanCustomer.phone,
-          coupon_code: cleanCouponCode || '',
-          discount_amount: validatedDiscount.toString(),
-        },
-      });
-      razorpayOrderId = razorpayOrder.id;
-    }
+    const phonepeInit = await initiatePhonePePayment({
+      merchantOrderId: orderNumber,
+      amountPaisa: Math.round(finalTotal * 100),
+      redirectUrl: callbackUrl,
+      customerName: cleanCustomer.name,
+      customerEmail: cleanCustomer.email,
+      customerPhone: cleanCustomer.phone,
+      userId,
+    });
 
-    // Persist pending order to database or memory
     const orderRecord = {
       order_number: orderNumber,
+      user_id: typeof userId === 'string' && /^[0-9a-f-]{36}$/i.test(userId) ? userId : null,
       customer_name: cleanCustomer.name,
       customer_email: cleanCustomer.email,
       customer_phone: cleanCustomer.phone,
@@ -438,10 +449,11 @@ app.post('/api/razorpay/create-order', orderLimiter, async (req, res) => {
       discount_amount: validatedDiscount,
       coupon_code: cleanCouponCode || null,
       total_amount: finalTotal,
-      payment_method: 'razorpay',
+      payment_method: 'phonepe',
       payment_status: 'pending',
       order_status: 'pending',
-      razorpay_order_id: razorpayOrderId,
+      razorpay_order_id: phonepeInit.phonepeOrderId || orderNumber,
+      phonepe_order_id: phonepeInit.phonepeOrderId || orderNumber,
       items: validatedItems,
       created_at: new Date().toISOString(),
     };
@@ -451,6 +463,7 @@ app.post('/api/razorpay/create-order', orderLimiter, async (req, res) => {
         .from('orders')
         .insert([{
           order_number: orderRecord.order_number,
+          user_id: orderRecord.user_id,
           customer_name: orderRecord.customer_name,
           customer_email: orderRecord.customer_email,
           customer_phone: orderRecord.customer_phone,
@@ -489,143 +502,143 @@ app.post('/api/razorpay/create-order', orderLimiter, async (req, res) => {
     return res.json({
       success: true,
       orderNumber,
-      razorpayOrderId,
+      merchantOrderId: orderNumber,
+      phonepeOrderId: phonepeInit.phonepeOrderId || orderNumber,
+      redirectUrl: phonepeInit.redirectUrl,
       amount: Math.round(finalTotal * 100),
       currency: 'INR',
       subtotal: validatedSubtotal,
       shipping: shippingCharge,
       total: finalTotal,
-      keyId: razorpayKeyId,
-      isMock: isMockRazorpay,
+      isMock: phonepeInit.isMock,
+      mode: phonepeInit.mode,
     });
   } catch (error) {
-    console.error('Error creating Razorpay order:', error);
-    return res.status(500).json({ error: error.message || 'Server error creating order' });
+    console.error('Error creating PhonePe order:', error);
+    return res.status(500).json({ error: error.message || 'Server error initializing PhonePe checkout' });
   }
 });
 
-// --- 3. VERIFY RAZORPAY PAYMENT (SERVER-SIDE SIGNATURE CHECK & STOCK REDUCTION) ---
-app.post('/api/razorpay/verify-payment', orderLimiter, async (req, res) => {
+// --- 3. VERIFY PHONEPE PAYMENT (SERVER-SIDE STATUS CHECK & STOCK REDUCTION) ---
+app.post('/api/phonepe/verify-payment', orderLimiter, async (req, res) => {
   try {
-    const order_number = req.body.order_number || req.body.orderNumber;
-    const razorpay_order_id = req.body.razorpay_order_id || req.body.razorpayOrderId || req.body.orderCreationId;
-    const razorpay_payment_id = req.body.razorpay_payment_id || req.body.razorpayPaymentId;
-    const razorpay_signature = req.body.razorpay_signature || req.body.razorpaySignature;
+    const merchantOrderId = sanitizeText(
+      req.body.merchantOrderId || req.body.orderNumber || req.body.order_number || '',
+      60
+    );
 
-    if (!order_number) {
-      return res.status(400).json({ success: false, message: 'Order number is required.' });
+    if (!merchantOrderId) {
+      return res.status(400).json({ success: false, message: 'Merchant Order ID is required.' });
     }
 
-    // Verify signature
-    let isValidSignature = false;
-
-    if (isMockRazorpay) {
-      // In development demo mode without live keys, verify receipt
-      isValidSignature = true;
-    } else {
-      if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
-        return res.status(400).json({ success: false, message: 'Missing payment signature details.' });
-      }
-
-      const body = razorpay_order_id + '|' + razorpay_payment_id;
-      const expectedSignature = crypto
-        .createHmac('sha256', razorpaySecret)
-        .update(body.toString())
-        .digest('hex');
-
-      // Cryptographic timing-safe comparison prevents microsecond timing attacks
-      if (typeof razorpay_signature === 'string' && typeof expectedSignature === 'string') {
-        const expectedBuf = Buffer.from(expectedSignature, 'utf8');
-        const receivedBuf = Buffer.from(razorpay_signature, 'utf8');
-        isValidSignature =
-          expectedBuf.length === receivedBuf.length &&
-          crypto.timingSafeEqual(expectedBuf, receivedBuf);
-      }
-    }
-
-    if (!isValidSignature) {
-      console.warn(`Payment signature verification failed for order ${order_number}`);
-      // Mark as failed in DB
-      if (supabase) {
-        await supabase
-          .from('orders')
-          .update({ payment_status: 'failed' })
-          .eq('order_number', order_number);
-      }
-      return res.status(400).json({
-        success: false,
-        message: 'Payment verification failed: invalid signature. Security check denied.',
-      });
-    }
-
-    // IDEMPOTENCY GUARD: Prevent duplicate inventory deduction and duplicate emails on replayed requests
     if (supabase) {
       const { data: existingOrder } = await supabase
         .from('orders')
-        .select('payment_status, order_status')
-        .eq('order_number', order_number)
-        .single();
+        .select('*, order_items(*)')
+        .eq('order_number', merchantOrderId)
+        .maybeSingle();
 
       if (existingOrder && existingOrder.payment_status === 'paid') {
         return res.json({
           success: true,
+          verified: true,
+          orderNumber: merchantOrderId,
+          order: { ...existingOrder, items: existingOrder.order_items || [] },
           message: 'Order is already verified and processed.',
-          orderNumber: order_number,
         });
       }
     }
 
-    // UPDATE ORDER & DEDUCT STOCK ONLY ON SUCCESS
-    const cachedOrder = serverOrders.get(order_number);
+    const phonepeStatus = await verifyPhonePeOrderStatus(merchantOrderId);
+
+    if (phonepeStatus.state === 'PENDING') {
+      return res.json({
+        success: false,
+        verified: false,
+        pending: true,
+        state: 'PENDING',
+        orderNumber: merchantOrderId,
+        message: 'Payment is still awaiting confirmation from PhonePe. Please wait a moment.',
+      });
+    }
+
+    if (phonepeStatus.state !== 'COMPLETED') {
+      if (supabase) {
+        await supabase
+          .from('orders')
+          .update({ payment_status: 'failed' })
+          .eq('order_number', merchantOrderId);
+      }
+      return res.status(400).json({
+        success: false,
+        verified: false,
+        state: phonepeStatus.state || 'FAILED',
+        orderNumber: merchantOrderId,
+        message: 'PhonePe payment was not completed. Your order was not charged.',
+      });
+    }
+
+    const paymentId = phonepeStatus.transactionId || phonepeStatus.orderId || `PP_${Date.now()}`;
+    const paymentRef = `COMPLETED | ${phonepeStatus.paymentMode || 'PHONEPE'}`;
+
+    const cachedOrder = serverOrders.get(merchantOrderId);
+    let updatedOrderRecord = null;
 
     if (supabase) {
-      // Update order in Supabase
       const { data: updatedOrder, error: updateErr } = await supabase
         .from('orders')
         .update({
+          payment_method: 'phonepe',
           payment_status: 'paid',
           order_status: 'confirmed',
-          razorpay_payment_id: razorpay_payment_id || `pay_${Date.now()}`,
-          razorpay_signature: razorpay_signature || 'verified',
+          razorpay_payment_id: paymentId,
+          razorpay_signature: paymentRef,
         })
-        .eq('order_number', order_number)
+        .eq('order_number', merchantOrderId)
         .select('*, order_items(*)')
-        .single();
+        .maybeSingle();
 
-      if (!updateErr && updatedOrder && updatedOrder.order_items) {
-        // Deduct stock for each item
-        for (const item of updatedOrder.order_items) {
-          await supabase.rpc('decrement_product_stock', {
-            p_id: item.product_id,
-            p_qty: item.quantity,
-          }).catch(async () => {
-            // fallback direct update if RPC is not present
-            const { data: p } = await supabase.from('products').select('stock_quantity').eq('id', item.product_id).single();
-            if (p) {
-              const newStock = Math.max(0, p.stock_quantity - item.quantity);
-              await supabase.from('products').update({ stock_quantity: newStock }).eq('id', item.product_id);
-            }
-          });
+      if (!updateErr && updatedOrder) {
+        updatedOrderRecord = {
+          ...updatedOrder,
+          items: updatedOrder.order_items || [],
+          phonepe_transaction_id: paymentId,
+          phonepe_order_id: updatedOrder.razorpay_order_id,
+        };
+
+        if (Array.isArray(updatedOrder.order_items)) {
+          for (const item of updatedOrder.order_items) {
+            await supabase.rpc('decrement_product_stock', {
+              p_id: item.product_id,
+              p_qty: item.quantity,
+            }).catch(async () => {
+              const { data: p } = await supabase.from('products').select('stock_quantity').eq('id', item.product_id).single();
+              if (p) {
+                const newStock = Math.max(0, p.stock_quantity - item.quantity);
+                await supabase.from('products').update({ stock_quantity: newStock }).eq('id', item.product_id);
+              }
+            });
+          }
         }
       }
     } else if (cachedOrder) {
       cachedOrder.payment_status = 'paid';
       cachedOrder.order_status = 'confirmed';
-      cachedOrder.razorpay_payment_id = razorpay_payment_id || `pay_mock_${Date.now()}`;
-      cachedOrder.razorpay_signature = razorpay_signature || 'mock_sig_ok';
+      cachedOrder.payment_method = 'phonepe';
+      cachedOrder.razorpay_payment_id = paymentId;
+      cachedOrder.phonepe_transaction_id = paymentId;
+      cachedOrder.razorpay_signature = paymentRef;
 
-      // Deduct fallback product stock
       for (const item of cachedOrder.items) {
         const p = fallbackProducts.find((fp) => fp.id === item.product_id);
         if (p) {
           p.stock_quantity = Math.max(0, p.stock_quantity - item.quantity);
         }
       }
-      serverOrders.set(order_number, cachedOrder);
+      serverOrders.set(merchantOrderId, cachedOrder);
     }
 
-    // DISPATCH TRANSACTIONAL EMAILS ASYNCHRONOUSLY VIA RESEND
-    const resolvedOrder = updatedOrder || cachedOrder;
+    const resolvedOrder = updatedOrderRecord || cachedOrder;
     if (resolvedOrder) {
       const emailItems = resolvedOrder.order_items || resolvedOrder.items || [];
       const customerInfo = {
@@ -653,7 +666,6 @@ app.post('/api/razorpay/verify-payment', orderLimiter, async (req, res) => {
         );
       }
 
-      // Automated WhatsApp Order Confirmation
       if (resolvedOrder.customer_phone) {
         notificationTasks.push(
           sendWhatsAppNotification('ORDER_PLACED', resolvedOrder).catch((err) =>
@@ -670,85 +682,91 @@ app.post('/api/razorpay/verify-payment', orderLimiter, async (req, res) => {
         }).catch((err) => console.warn('[EmailService] Admin order notification error:', err))
       );
 
-      // Await notifications before returning so Vercel serverless functions don't terminate mid-flight
       await Promise.allSettled(notificationTasks);
     }
 
     return res.json({
       success: true,
       verified: true,
-      order_number,
-      orderNumber: order_number,
-      message: 'Payment verified and order confirmed successfully.',
-      paymentId: razorpay_payment_id,
+      order_number: merchantOrderId,
+      orderNumber: merchantOrderId,
+      paymentId,
+      order: resolvedOrder || null,
+      message: 'PhonePe payment verified and order confirmed successfully.',
     });
   } catch (error) {
-    console.error('Error verifying payment:', error);
-    return res.status(500).json({ success: false, message: error.message || 'Payment verification failed' });
+    console.error('Error verifying PhonePe payment:', error);
+    return res.status(500).json({ success: false, message: error.message || 'PhonePe payment verification failed' });
   }
 });
 
-// --- 3A. RAZORPAY SERVER-TO-SERVER WEBHOOK (ASYNCHRONOUS RECONCILIATION) ---
-app.post('/api/razorpay/webhook', async (req, res) => {
+// --- 3A. PHONEPE SERVER-TO-SERVER WEBHOOK (ASYNCHRONOUS RECONCILIATION) ---
+app.post('/api/phonepe/webhook', async (req, res) => {
   try {
-    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET;
-    const webhookSignature = req.headers['x-razorpay-signature'];
+    const authHeader = req.headers.authorization;
+    const xVerify = req.headers['x-verify'];
+    const responseBase64 = req.body?.response;
 
-    if (!webhookSecret || !webhookSignature) {
-      return res.status(400).json({ error: 'Missing webhook signature or secret.' });
+    const cfg = getPhonePeConfig();
+    if ((cfg.webhookUsername && cfg.webhookPassword) || (xVerify && responseBase64)) {
+      const valid = verifyPhonePeWebhookAuth({
+        authorizationHeader: authHeader,
+        xVerifyHeader: xVerify,
+        responseBase64,
+      });
+      if (!valid) {
+        console.warn('[Webhook] Invalid PhonePe webhook signature denied.');
+        return res.status(401).json({ error: 'Invalid webhook authorization.' });
+      }
     }
 
-    // Verify cryptographic webhook signature using timing-safe comparison
-    const bodyString = JSON.stringify(req.body);
-    const expectedSignature = crypto
-      .createHmac('sha256', webhookSecret)
-      .update(bodyString)
-      .digest('hex');
-
-    const expectedBuf = Buffer.from(expectedSignature, 'utf8');
-    const receivedBuf = Buffer.from(webhookSignature, 'utf8');
-
-    if (
-      expectedBuf.length !== receivedBuf.length ||
-      !crypto.timingSafeEqual(expectedBuf, receivedBuf)
-    ) {
-      console.warn('[Webhook] Invalid Razorpay webhook signature denied.');
-      return res.status(400).json({ error: 'Invalid webhook signature.' });
+    let parsedPayload = req.body?.payload || req.body;
+    if (responseBase64 && typeof responseBase64 === 'string') {
+      try {
+        parsedPayload = JSON.parse(Buffer.from(responseBase64, 'base64').toString('utf8'));
+      } catch {}
     }
 
-    const event = req.body.event;
-    const paymentPayload = req.body.payload?.payment?.entity;
+    const merchantOrderId =
+      parsedPayload?.merchantOrderId ||
+      parsedPayload?.data?.merchantTransactionId ||
+      parsedPayload?.orderId;
+    const state =
+      parsedPayload?.state ||
+      (parsedPayload?.code === 'PAYMENT_SUCCESS' ? 'COMPLETED' : undefined);
+    const txnId =
+      parsedPayload?.paymentDetails?.[0]?.transactionId ||
+      parsedPayload?.data?.transactionId ||
+      parsedPayload?.orderId ||
+      merchantOrderId;
 
-    if (event === 'payment.captured' || event === 'order.paid') {
-      const razorpayOrderId = paymentPayload?.order_id;
-      const razorpayPaymentId = paymentPayload?.id;
+    if (merchantOrderId && state === 'COMPLETED' && supabase) {
+      const { data: matchedOrder } = await supabase
+        .from('orders')
+        .select('*')
+        .eq('order_number', merchantOrderId)
+        .maybeSingle();
 
-      if (razorpayOrderId && supabase) {
-        const { data: matchedOrder } = await supabase
+      if (matchedOrder && matchedOrder.payment_status !== 'paid') {
+        await supabase
           .from('orders')
-          .select('*')
-          .eq('razorpay_order_id', razorpayOrderId)
-          .single();
+          .update({
+            payment_method: 'phonepe',
+            payment_status: 'paid',
+            order_status: 'confirmed',
+            razorpay_payment_id: txnId,
+            razorpay_signature: 'COMPLETED | WEBHOOK',
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', matchedOrder.id);
 
-        if (matchedOrder && matchedOrder.payment_status !== 'paid') {
-          await supabase
-            .from('orders')
-            .update({
-              payment_status: 'paid',
-              order_status: 'confirmed',
-              razorpay_payment_id: razorpayPaymentId,
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', matchedOrder.id);
-
-          console.log(`[Webhook] Order ${matchedOrder.order_number} marked paid via Razorpay webhook.`);
-        }
+        console.log(`[Webhook] Order ${matchedOrder.order_number} marked paid via PhonePe webhook.`);
       }
     }
 
     return res.status(200).json({ status: 'ok' });
   } catch (err) {
-    console.error('[Webhook] Error handling Razorpay webhook:', err);
+    console.error('[Webhook] Error handling PhonePe webhook:', err);
     return res.status(500).json({ error: 'Webhook processing error.' });
   }
 });
@@ -2009,7 +2027,7 @@ app.get('*', (req, res) => {
 if (!process.env.VERCEL) {
   app.listen(PORT, () => {
     console.log(`✨ Aleez Perfumes Server running on http://localhost:${PORT}`);
-    console.log(`🔒 Razorpay status: ${isMockRazorpay ? 'Simulation / Dev Mode' : 'Live Configured'}`);
+    console.log(`🔒 PhonePe Business Gateway: ${initialPhonePeConfig.isMock ? 'Simulation / Dev Mode' : `Live (${initialPhonePeConfig.mode.toUpperCase()} / ${initialPhonePeConfig.env})`}`);
     console.log(`🗄️ Supabase status: ${supabase ? 'Live Connected' : 'Local Fallback Active'}`);
   });
 }

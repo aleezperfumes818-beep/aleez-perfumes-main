@@ -124,9 +124,11 @@ export interface Order {
   discount_amount?: number;
   coupon_code?: string;
   total_amount: number;
-  payment_method: 'razorpay';
+  payment_method: 'phonepe' | 'razorpay';
   payment_status: PaymentStatus;
   order_status: OrderStatus;
+  phonepe_order_id?: string;
+  phonepe_transaction_id?: string;
   razorpay_order_id?: string;
   razorpay_payment_id?: string;
   razorpay_signature?: string;
@@ -258,31 +260,14 @@ export interface ProductReview {
   created_at: string;
 }
 
-export interface RazorpayOptions {
-  key: string;
+export interface PhonePePayResponse {
+  success: boolean;
+  orderNumber: string;
+  merchantOrderId: string;
+  phonepeOrderId?: string;
+  redirectUrl: string;
   amount: number;
-  currency: string;
-  name: string;
-  description: string;
-  image?: string;
-  order_id: string;
-  handler: (response: {
-    razorpay_payment_id: string;
-    razorpay_order_id: string;
-    razorpay_signature: string;
-  }) => void;
-  prefill?: {
-    name?: string;
-    email?: string;
-    contact?: string;
-  };
-  notes?: Record<string, string>;
-  theme?: {
-    color?: string;
-  };
-  modal?: {
-    ondismiss?: () => void;
-  };
+  isMock?: boolean;
 }
 
 export interface HomepageContent {
@@ -399,14 +384,5 @@ export interface HomepageContent {
     subtitle: string;
     button_text?: string;
   };
-}
-
-declare global {
-  interface Window {
-    Razorpay: new (options: RazorpayOptions) => {
-      open: () => void;
-      on: (event: string, callback: (response: any) => void) => void;
-    };
-  }
 }
 

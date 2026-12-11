@@ -432,11 +432,11 @@ export const initialOrders: Order[] = [
     subtotal: 4798,
     shipping_charge: 0,
     total_amount: 4798,
-    payment_method: "razorpay",
+    payment_method: "phonepe",
     payment_status: "paid",
     order_status: "processing",
-    razorpay_order_id: "order_Kj92n84aLm89Qx",
-    razorpay_payment_id: "pay_Kj93x97sTy12Lk",
+    phonepe_order_id: "OMO_Kj92n84aLm89Qx",
+    phonepe_transaction_id: "PP_Kj93x97sTy12Lk",
     items: [
       {
         product_id: "prod-1",
@@ -470,11 +470,11 @@ export const initialOrders: Order[] = [
     subtotal: 1199,
     shipping_charge: 0,
     total_amount: 1199,
-    payment_method: "razorpay",
+    payment_method: "phonepe",
     payment_status: "paid",
     order_status: "delivered",
-    razorpay_order_id: "order_Lm11s32bKq44Zx",
-    razorpay_payment_id: "pay_Lm12p88dRt99Wq",
+    phonepe_order_id: "OMO_Lm11s32bKq44Zx",
+    phonepe_transaction_id: "PP_Lm12p88dRt99Wq",
     items: [
       {
         product_id: "prod-4",
@@ -667,7 +667,7 @@ export const initialHomepageContent: HomepageContent = {
     {
       id: "pil-4",
       title: "Secure Checkout",
-      description: "256-Bit SSL encryption & verified Razorpay gateway protection.",
+      description: "256-Bit SSL encryption & verified PhonePe for Business gateway protection.",
       icon: "Shield",
     },
   ],

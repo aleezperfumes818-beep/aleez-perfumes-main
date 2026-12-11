@@ -66,6 +66,47 @@ export const AdminSettings: React.FC = () => {
   const [saved, setSaved] = useState(false);
   const [loading, setLoading] = useState(false);
   const [testStatus, setTestStatus] = useState<{ testing: boolean; message?: string; success?: boolean } | null>(null);
+  const [phonepeStatus, setPhonepeStatus] = useState<{ checking: boolean; isMock?: boolean; mode?: string; env?: string; message?: string; success?: boolean }>({
+    checking: false,
+  });
+
+  useEffect(() => {
+    fetch('/api/phonepe/status')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.success) {
+          setPhonepeStatus((prev) => ({
+            ...prev,
+            isMock: d.isMock,
+            mode: d.mode,
+            env: d.env,
+          }));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleTestPhonePe = async () => {
+    setPhonepeStatus((prev) => ({ ...prev, checking: true, message: undefined }));
+    try {
+      const res = await fetch('/api/phonepe/status?test=1');
+      const data = await res.json();
+      setPhonepeStatus({
+        checking: false,
+        isMock: data.isMock,
+        mode: data.mode,
+        env: data.env,
+        success: !!data.success,
+        message: data.message || data.error || 'Checked PhonePe status.',
+      });
+    } catch (err: any) {
+      setPhonepeStatus({
+        checking: false,
+        success: false,
+        message: err?.message || 'Could not reach PhonePe status endpoint.',
+      });
+    }
+  };
 
   // Rate calculator state
   const [calculatorPincode, setCalculatorPincode] = useState('');
@@ -638,6 +679,66 @@ export const AdminSettings: React.FC = () => {
             <p>
               Even without API keys, you can send official formatted updates with <strong>one click</strong> directly from any order’s Details window in <Link to="/admin/orders" className="text-luxury-gold font-medium underline">Admin Orders</Link>!
             </p>
+          </div>
+        </div>
+
+        {/* PhonePe for Business Payment Gateway */}
+        <div className="bg-white border border-luxury-border rounded-xl p-6 space-y-4 shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-luxury-border pb-2 gap-2">
+            <div className="flex items-center space-x-2">
+              <ShieldCheck className="w-5 h-5 text-purple-700" />
+              <h2 className="font-serif text-lg text-luxury-dark">
+                5B. PhonePe for Business Payment Gateway
+              </h2>
+            </div>
+            <span
+              className={`text-[10px] uppercase font-mono tracking-wider px-2.5 py-0.5 rounded border ${
+                phonepeStatus.isMock === false
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-amber-50 text-amber-800 border-amber-200'
+              }`}
+            >
+              {phonepeStatus.isMock === false
+                ? `Live (${(phonepeStatus.mode || 'v2').toUpperCase()} • ${phonepeStatus.env || 'PRODUCTION'})`
+                : 'Test Simulation Mode'}
+            </span>
+          </div>
+
+          <p className="text-xs text-stone-600 font-light leading-relaxed">
+            Checkout processes all UPI (PhonePe, GPay, Paytm), Debit/Credit Cards, and NetBanking transactions through{' '}
+            <strong>PhonePe for Business (Standard Checkout v2)</strong>. For security, merchant keys are stored strictly on the server (Vercel / <code className="font-mono">.env</code>) and never exposed to browsers.
+          </p>
+
+          <div className="p-3.5 bg-stone-50 rounded-lg border border-luxury-border text-[11px] text-stone-700 space-y-1.5 font-mono">
+            <p className="font-sans font-semibold text-xs text-luxury-dark">
+              Required Server Environment Variables (Vercel → Settings → Environment Variables):
+            </p>
+            <p>• PHONEPE_CLIENT_ID=&lt;Your PhonePe Business Client ID&gt;</p>
+            <p>• PHONEPE_CLIENT_SECRET=&lt;Your PhonePe Business Client Secret&gt;</p>
+            <p>• PHONEPE_CLIENT_VERSION=1</p>
+            <p>• PHONEPE_ENV=PRODUCTION (or SANDBOX for testing)</p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={handleTestPhonePe}
+              disabled={phonepeStatus.checking}
+              className="px-4 py-2 bg-black hover:bg-neutral-800 text-white text-xs uppercase tracking-wider font-semibold rounded transition-colors flex items-center space-x-1.5 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${phonepeStatus.checking ? 'animate-spin' : ''}`} />
+              <span>{phonepeStatus.checking ? 'Checking PhonePe...' : 'Verify PhonePe Connection'}</span>
+            </button>
+
+            {phonepeStatus.message && (
+              <span
+                className={`text-xs font-medium ${
+                  phonepeStatus.success ? 'text-emerald-700' : 'text-red-600'
+                }`}
+              >
+                {phonepeStatus.message}
+              </span>
+            )}
           </div>
         </div>
 

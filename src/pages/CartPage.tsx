@@ -217,7 +217,7 @@ export const CartPage: React.FC = () => {
               <div className="space-y-2 text-center pt-2">
                 <div className="flex items-center justify-center space-x-1.5 text-[11px] text-neutral-500 font-medium">
                   <ShieldCheck className="w-3.5 h-3.5 text-black" />
-                  <span>Razorpay Verified • Online Prepaid Only</span>
+                  <span>PhonePe Business Verified • Online Prepaid Only</span>
                 </div>
                 <p className="text-[10px] text-neutral-400">
                   Complimentary luxury box packaging included with every bottle.

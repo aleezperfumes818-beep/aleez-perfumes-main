@@ -363,7 +363,7 @@ export const AdminOrders: React.FC = () => {
                         <span>{ord.payment_status}</span>
                       </span>
                       <span className="block text-[10px] text-stone-400 font-mono mt-0.5">
-                        Razorpay
+                        {ord.payment_method === 'razorpay' ? 'Razorpay' : 'PhonePe'}
                       </span>
                     </td>
 
@@ -699,14 +699,14 @@ export const AdminOrders: React.FC = () => {
               </div>
             </div>
 
-            {/* Razorpay Gateway Verification Data */}
+            {/* Payment Gateway Verification Data */}
             <div className="p-3 rounded bg-stone-100 border border-luxury-border text-[11px] text-stone-600 space-y-1 font-mono">
               <span className="text-luxury-gold block uppercase font-sans font-medium">
                 Payment Verification Coordinates
               </span>
-              <p>Razorpay Order: {selectedOrder.razorpay_order_id || 'Mock Verified'}</p>
-              <p>Razorpay Payment: {selectedOrder.razorpay_payment_id || 'Verified'}</p>
-              <p>Payment Method: Online Prepaid (Razorpay)</p>
+              <p>Gateway Ref: {selectedOrder.phonepe_order_id || selectedOrder.razorpay_order_id || selectedOrder.order_number}</p>
+              <p>Transaction ID: {selectedOrder.phonepe_transaction_id || selectedOrder.razorpay_payment_id || 'Verified'}</p>
+              <p>Payment Method: Online Prepaid ({selectedOrder.payment_method === 'razorpay' ? 'Razorpay (Legacy)' : 'PhonePe for Business'})</p>
             </div>
 
             {/* Shiprocket Delivery & Logistics Panel */}

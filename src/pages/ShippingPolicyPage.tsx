@@ -51,7 +51,7 @@ export const ShippingPolicyPage: React.FC = () => {
         <section className="space-y-2">
           <h2 className="font-serif text-xl text-black font-medium">1. Order Processing</h2>
           <p>
-            All online prepaid orders are verified and processed Monday through Saturday, excluding national holidays. Once your payment is verified through Razorpay, a confirmation email with your order reference number is immediately dispatched.
+            All online prepaid orders are verified and processed Monday through Saturday, excluding national holidays. Once your payment is verified through PhonePe for Business, a confirmation email with your order reference number is immediately dispatched.
           </p>
         </section>
 

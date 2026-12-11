@@ -222,7 +222,7 @@ export const AdminDashboard: React.FC = () => {
           <span className="font-mono text-xl sm:text-2xl font-bold text-luxury-gold block">
             {formatPrice(totalSales)}
           </span>
-          <span className="text-[10px] text-stone-400">Verified Razorpay</span>
+          <span className="text-[10px] text-stone-400">Verified PhonePe Business</span>
         </div>
 
         {/* Total Orders */}

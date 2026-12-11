@@ -74,7 +74,7 @@ export const UnsubscribePage: React.FC = () => {
               <span>Important Order Delivery Notice</span>
             </div>
             <p className="font-light leading-relaxed">
-              You will continue to receive critical transactional receipts, Razorpay payment verification invoices, and courier tracking coordinates for any active orders you place with Aleez Perfumes.
+              You will continue to receive critical transactional receipts, PhonePe Business payment verification invoices, and courier tracking coordinates for any active orders you place with Aleez Perfumes.
             </p>
           </div>
 

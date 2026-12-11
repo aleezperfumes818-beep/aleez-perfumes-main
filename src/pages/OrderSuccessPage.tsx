@@ -84,7 +84,7 @@ export const OrderSuccessPage: React.FC = () => {
             </span>
             <span className="inline-flex items-center space-x-1 text-xs font-semibold text-black bg-neutral-100 border border-neutral-300 px-2.5 py-0.5 rounded">
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Paid via Razorpay</span>
+              <span>{order?.payment_method === 'razorpay' ? 'Paid via Razorpay' : 'Paid via PhonePe Business'}</span>
             </span>
           </div>
 

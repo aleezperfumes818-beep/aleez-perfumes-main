@@ -19,31 +19,8 @@ import { sanitizeName, sanitizeEmail, sanitizePhone, sanitizeMultiline, sanitize
 import { CouponInput } from '../components/CouponInput';
 import { shippingService } from '../lib/shippingService';
 
-const loadRazorpayScript = (): Promise<boolean> => {
-  return new Promise((resolve) => {
-    if (typeof (window as any).Razorpay === 'function') {
-      resolve(true);
-      return;
-    }
-    const existing = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
-    if (existing) {
-      existing.addEventListener('load', () => resolve(true));
-      existing.addEventListener('error', () => resolve(false));
-      setTimeout(() => resolve(typeof (window as any).Razorpay === 'function'), 1500);
-      return;
-    }
-    const script = document.createElement('script');
-    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    script.async = true;
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-    setTimeout(() => resolve(typeof (window as any).Razorpay === 'function'), 2000);
-  });
-};
-
 export const CheckoutPage: React.FC = () => {
-  const { cart, subtotal, clearCart, appliedCoupon, discountAmount } = useCart();
+  const { cart, subtotal, appliedCoupon, discountAmount } = useCart();
   const { user } = useAuth();
   const { settings, formatPrice } = useSettings();
   const navigate = useNavigate();
@@ -197,10 +174,10 @@ export const CheckoutPage: React.FC = () => {
         };
       });
 
-      let razorpayOrderData: any = null;
+      let phonepeData: any = null;
 
       try {
-        const res = await fetch('/api/razorpay/create-order', {
+        const res = await fetch('/api/phonepe/create-order', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -219,172 +196,88 @@ export const CheckoutPage: React.FC = () => {
             couponCode: appliedCoupon?.code || '',
             discountAmount: discountAmount || 0,
             shippingCharge: shippingCharge,
+            redirectBaseUrl: window.location.origin,
+            userId: user?.id || null,
           }),
         });
 
         if (res.ok) {
-          razorpayOrderData = await res.json();
+          phonepeData = await res.json();
         } else {
           const errData = await res.json().catch(() => ({}));
           throw new Error(errData.error || 'Server rejected order creation');
         }
       } catch (err: any) {
-        console.warn('Backend API order generation failed, invoking local fallback order engine:', err);
+        console.warn('Backend PhonePe API unavailable, invoking local simulation checkout:', err);
         const orderNum = `ALZ-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
-        razorpayOrderData = {
+        phonepeData = {
           success: true,
           orderNumber: orderNum,
-          razorpayOrderId: `order_local_${Date.now()}`,
+          merchantOrderId: orderNum,
+          phonepeOrderId: `OMO_LOCAL_${Date.now()}`,
+          redirectUrl: `/phonepe-callback?merchantOrderId=${encodeURIComponent(orderNum)}&mock=true`,
           amount: Math.round(total * 100),
           currency: 'INR',
-          keyId: 'rzp_test_aleezdemo123',
           isMock: true,
         };
       }
 
-      const orderNumber = razorpayOrderData.orderNumber;
-      const razorpayOrderId = razorpayOrderData.razorpayOrderId;
-      const keyId = razorpayOrderData.keyId || 'rzp_test_aleezdemo123';
+      const orderNumber = phonepeData.orderNumber;
+      const orderItems: OrderItem[] = cart.map((item) => {
+        const itemSize = item.selected_size || '50ml';
+        const unitPrice = getItemEffectivePrice(item);
+        return {
+          product_id: item.product.id,
+          product_name: `${item.product.name} (${itemSize.toUpperCase()})`,
+          product_image: item.product.images[0]?.image_url || '',
+          unit_price: unitPrice,
+          quantity: item.quantity,
+          total_price: unitPrice * item.quantity,
+          selected_size: itemSize,
+        };
+      });
 
-      // Ensure Razorpay SDK script is fully initialized before opening gateway
-      await loadRazorpayScript();
-
-      const options = {
-        key: keyId,
-        amount: Math.round(total * 100),
-        currency: 'INR',
-        name: settings.brand_name || 'Aleez Perfumes',
-        description: `Order #${orderNumber} • Haute Parfumerie`,
-        image: '/logo.png',
-        order_id: razorpayOrderId,
-        prefill: {
-          name: formData.fullName,
-          email: formData.email,
-          contact: formData.phone,
-        },
-        theme: {
-          color: '#000000',
-        },
-        handler: async (response: any) => {
-          try {
-            let verificationSuccessful = true;
-
-            try {
-              const verifyRes = await fetch('/api/razorpay/verify-payment', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  order_number: orderNumber,
-                  orderNumber: orderNumber,
-                  razorpay_order_id: response.razorpay_order_id || razorpayOrderId,
-                  razorpayOrderId: response.razorpay_order_id || razorpayOrderId,
-                  orderCreationId: razorpayOrderId,
-                  razorpay_payment_id: response.razorpay_payment_id,
-                  razorpayPaymentId: response.razorpay_payment_id,
-                  razorpay_signature: response.razorpay_signature,
-                  razorpaySignature: response.razorpay_signature,
-                }),
-              });
-
-              if (verifyRes.ok) {
-                const verifyData = await verifyRes.json();
-                verificationSuccessful = !!(verifyData.verified || verifyData.success);
-              } else {
-                console.warn('Backend payment verification returned status:', verifyRes.status);
-                // In demo/offline fallback mode, don't block order completion
-                verificationSuccessful = true;
-              }
-            } catch (vErr) {
-              console.warn('Backend payment verification skipped or offline, finalizing order:', vErr);
-              verificationSuccessful = true;
-            }
-
-            if (!verificationSuccessful) {
-              setPaymentError('Payment verification could not be validated securely. Please contact support.');
-              setIsProcessing(false);
-              return;
-            }
-
-            const orderItems: OrderItem[] = cart.map((item) => {
-              const itemSize = item.selected_size || '50ml';
-              const unitPrice = getItemEffectivePrice(item);
-              return {
-                product_id: item.product.id,
-                product_name: `${item.product.name} (${itemSize.toUpperCase()})`,
-                product_image: item.product.images[0]?.image_url || '',
-                unit_price: unitPrice,
-                quantity: item.quantity,
-                total_price: unitPrice * item.quantity,
-                selected_size: itemSize,
-              };
-            });
-
-            const finalOrderRecord: Order = {
-              id: `ord-${Date.now()}`,
-              order_number: orderNumber,
-              user_id: user?.id,
-              customer_name: cleanName,
-              customer_email: cleanEmail,
-              customer_phone: cleanPhone,
-              shipping_address: cleanAddress,
-              shipping_city: cleanCity,
-              shipping_state: cleanState,
-              shipping_pincode: cleanPincode,
-              subtotal,
-              shipping_charge: shippingCharge,
-              discount_amount: discountAmount,
-              coupon_code: appliedCoupon?.code,
-              total_amount: total,
-              payment_method: 'razorpay',
-              payment_status: 'paid',
-              order_status: 'confirmed',
-              razorpay_order_id: response.razorpay_order_id,
-              razorpay_payment_id: response.razorpay_payment_id || `pay_${Date.now()}`,
-              razorpay_signature: response.razorpay_signature || 'verified_sig',
-              notes: appliedCoupon
-                ? `${formData.notes ? `${formData.notes} | ` : ''}Coupon: ${appliedCoupon.code} (-₹${discountAmount})`
-                : formData.notes,
-              items: orderItems,
-              created_at: new Date().toISOString(),
-            };
-
-            await dbService.saveOrder(finalOrderRecord);
-            await dbService.deductStock(
-              orderItems.map((it) => ({ product_id: it.product_id, quantity: it.quantity }))
-            );
-
-            clearCart();
-            navigate(`/order-success/${orderNumber}`, { state: { order: finalOrderRecord } });
-          } catch (err: any) {
-            console.error('Error concluding order:', err);
-            setPaymentError(err.message || 'Error processing verified order.');
-            setIsProcessing(false);
-          }
-        },
-        modal: {
-          ondismiss: () => {
-            setIsProcessing(false);
-            setPaymentError('Payment was cancelled. Your bag is preserved.');
-          },
-        },
+      const pendingOrderRecord: Order = {
+        id: `ord-${Date.now()}`,
+        order_number: orderNumber,
+        user_id: user?.id,
+        customer_name: cleanName,
+        customer_email: cleanEmail,
+        customer_phone: cleanPhone,
+        shipping_address: cleanAddress,
+        shipping_city: cleanCity,
+        shipping_state: cleanState,
+        shipping_pincode: cleanPincode,
+        subtotal,
+        shipping_charge: shippingCharge,
+        discount_amount: discountAmount,
+        coupon_code: appliedCoupon?.code,
+        total_amount: total,
+        payment_method: 'phonepe',
+        payment_status: 'pending',
+        order_status: 'pending',
+        phonepe_order_id: phonepeData.phonepeOrderId || orderNumber,
+        razorpay_order_id: phonepeData.phonepeOrderId || orderNumber,
+        notes: appliedCoupon
+          ? `${formData.notes ? `${formData.notes} | ` : ''}Coupon: ${appliedCoupon.code} (-₹${discountAmount})`
+          : formData.notes,
+        items: orderItems,
+        created_at: new Date().toISOString(),
       };
 
-      if (typeof window.Razorpay === 'function') {
-        const rzp = new window.Razorpay(options);
-        rzp.open();
+      try {
+        sessionStorage.setItem('aleez_pending_phonepe_order', JSON.stringify(pendingOrderRecord));
+      } catch {}
+
+      const redirectUrl = String(phonepeData.redirectUrl || '');
+      if (redirectUrl.startsWith('http://') || redirectUrl.startsWith('https://')) {
+        window.location.href = redirectUrl;
       } else {
-        console.warn('Razorpay SDK not loaded from script tag, simulating test checkout confirmation...');
-        setTimeout(async () => {
-          options.handler({
-            razorpay_order_id: razorpayOrderId,
-            razorpay_payment_id: `pay_sim_${Date.now()}`,
-            razorpay_signature: 'sig_sim_valid',
-          });
-        }, 1200);
+        navigate(redirectUrl || `/phonepe-callback?merchantOrderId=${encodeURIComponent(orderNumber)}&mock=true`);
       }
     } catch (err: any) {
       console.error('Checkout error:', err);
-      setPaymentError(err.message || 'An error occurred initializing checkout.');
+      setPaymentError(err.message || 'An error occurred initializing PhonePe checkout.');
       setIsProcessing(false);
     }
   };
@@ -857,12 +750,12 @@ export const CheckoutPage: React.FC = () => {
               {isProcessing ? (
                 <>
                   <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  <span>Contacting Razorpay Gateway...</span>
+                  <span>Connecting PhonePe Business...</span>
                 </>
               ) : (
                 <>
                   <Lock className="w-4 h-4" aria-hidden="true" />
-                  <span>Complete Payment • {formatPrice(total)}</span>
+                  <span>Pay via PhonePe • {formatPrice(total)}</span>
                 </>
               )}
             </button>
@@ -870,7 +763,7 @@ export const CheckoutPage: React.FC = () => {
             <div className="text-center space-y-2 pt-2">
               <p className="text-[11px] text-neutral-600 font-light flex items-center justify-center space-x-1">
                 <ShieldCheck className="w-3.5 h-3.5 text-black" aria-hidden="true" />
-                <span>256-Bit SSL Encrypted Online Payment</span>
+                <span>Secured by PhonePe for Business • UPI, Cards &amp; NetBanking</span>
               </p>
               <p className="text-[10px] text-neutral-500">
                 Aleez Perfumes guarantees 100% authentic formulations &amp; secure fulfillment.

@@ -113,7 +113,7 @@ export const LicensesPage: React.FC = () => {
               <strong>React & Tailwind CSS:</strong> Frontend interfaces are powered by React (MIT License) and Tailwind CSS (MIT License).
             </p>
             <p>
-              <strong>Payment Gateway SDK:</strong> Razorpay Checkout JavaScript SDK is deployed under official merchant terms authorized by Razorpay Software Private Limited for secure PCI-DSS tokenized payment capture.
+              <strong>Payment Gateway Integration:</strong> PhonePe for Business Standard Checkout API is integrated under official merchant terms for secure PCI-DSS compliant UPI, Card, and NetBanking payment capture.
             </p>
           </div>
         </section>

@@ -280,7 +280,7 @@ export const CartDrawer: React.FC = () => {
 
               <div className="flex items-center justify-center space-x-2 text-[11px] text-neutral-500 font-light">
                 <ShieldCheck className="w-3.5 h-3.5 text-black" aria-hidden="true" />
-                <span>Prepaid online checkout via Razorpay • No COD</span>
+                <span>Prepaid online checkout via PhonePe Business • No COD</span>
               </div>
             </div>
           )}

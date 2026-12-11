@@ -30,7 +30,7 @@ export const Footer: React.FC = () => {
           <div className="flex flex-col items-center text-center p-3">
             <ShieldCheck className="w-6 h-6 text-black mb-3" aria-hidden="true" />
             <h4 className="text-xs uppercase tracking-widest text-black font-semibold mb-1">100% Secure Checkout</h4>
-            <p className="text-[12px] text-neutral-600 font-light">Razorpay PCI-DSS Level 1 protection</p>
+            <p className="text-[12px] text-neutral-600 font-light">PhonePe Business PCI-DSS Level 1 protection</p>
           </div>
           <div className="flex flex-col items-center text-center p-3">
             <Award className="w-6 h-6 text-black mb-3" aria-hidden="true" />
@@ -216,7 +216,7 @@ export const Footer: React.FC = () => {
         <div className="pt-8 border-t border-neutral-200 flex flex-col sm:flex-row items-center justify-between text-xs text-neutral-500 space-y-3 sm:space-y-0">
           <p>{settings.footer_copyright || `© 2026 ${settings.brand_name || 'Aleez Perfumes'}. All rights reserved.`}</p>
           <p className="text-[11px] text-neutral-500 text-center sm:text-right">
-            Online luxury fragrance atelier. All prices inclusive of taxes. Prepaid online checkout secured with 256-bit Razorpay encryption.
+            Online luxury fragrance atelier. All prices inclusive of taxes. Prepaid online checkout secured with PhonePe for Business 256-bit encryption.
           </p>
         </div>
       </div>

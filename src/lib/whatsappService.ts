@@ -75,7 +75,7 @@ export function buildWhatsAppTemplate(type: WhatsAppTrigger, data: WhatsAppNotif
         `ℹ️ *${brandName.toUpperCase()}* — Order Cancellation Notice\n\n` +
         `Dear ${customerName},\n` +
         `Your order *#${orderId}* has been cancelled as requested.\n\n` +
-        `If you have already paid online via Razorpay, a 100% full refund has been initiated back to your original source payment method (typically credited within 3–5 working days).\n\n` +
+        `If you have already paid online via PhonePe Business, a 100% full refund has been initiated back to your original source payment method (typically credited within 3–5 working days).\n\n` +
         `If this was done in error or you need help choosing another scent, feel free to reply right here.`
       );
 

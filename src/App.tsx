@@ -24,6 +24,7 @@ import { ContactPage } from './pages/ContactPage';
 import { CreateFragrancePage } from './pages/CreateFragrancePage';
 import { CartPage } from './pages/CartPage';
 import { CheckoutPage } from './pages/CheckoutPage';
+import { PhonePeCallbackPage } from './pages/PhonePeCallbackPage';
 import { OrderSuccessPage } from './pages/OrderSuccessPage';
 import { WishlistPage } from './pages/WishlistPage';
 import { AccountPage } from './pages/AccountPage';
@@ -126,6 +127,7 @@ const MainContent: React.FC = () => {
               <Route path="/create-your-fragrance" element={<CreateFragrancePage />} />
               <Route path="/cart" element={<CartPage />} />
               <Route path="/checkout" element={<CheckoutPage />} />
+              <Route path="/phonepe-callback" element={<PhonePeCallbackPage />} />
               <Route path="/order-success/:orderNumber" element={<OrderSuccessPage />} />
               <Route path="/wishlist" element={<WishlistPage />} />
               <Route path="/account" element={<AccountPage />} />

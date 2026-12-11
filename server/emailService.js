@@ -354,7 +354,7 @@ export const sendAdminOrderNotificationEmail = async ({ order, items = [], custo
         <p style="margin: 0 0 6px;"><strong>Order Number:</strong> #${order.order_number}</p>
         <p style="margin: 0 0 6px;"><strong>Customer:</strong> ${escapeHtml(customer.name)} (${escapeHtml(customer.email)}, ${escapeHtml(customer.phone)})</p>
         <p style="margin: 0 0 6px;"><strong>Total Amount:</strong> &#8377;${(order.total_amount || 0).toLocaleString('en-IN')}</p>
-        <p style="margin: 0 0 6px;"><strong>Payment Gateway:</strong> Razorpay (ID: ${order.razorpay_payment_id || 'N/A'})</p>
+        <p style="margin: 0 0 6px;"><strong>Payment Gateway:</strong> PhonePe for Business (ID: ${order.phonepe_transaction_id || order.razorpay_payment_id || 'N/A'})</p>
         <p style="margin: 0;"><strong>Destination:</strong> ${escapeHtml(order.shipping_city)}, ${escapeHtml(order.shipping_state)}</p>
       </div>
 

@@ -116,7 +116,7 @@ export const CookieConsentBanner: React.FC = () => {
                   Your Privacy & Fragrance Experience
                 </p>
                 <p>
-                  Aleez Perfumes uses strictly essential cookies to manage your fragrance shopping cart, login session, and secure Razorpay payment transactions. With your consent, we also deploy anonymous analytics to improve our scent formulations. We never sell your personal data. Read our{' '}
+                  Aleez Perfumes uses strictly essential cookies to manage your fragrance shopping cart, login session, and secure PhonePe for Business payment transactions. With your consent, we also deploy anonymous analytics to improve our scent formulations. We never sell your personal data. Read our{' '}
                   <Link to="/privacy" className="text-black font-medium underline hover:text-neutral-600">
                     Privacy Policy
                   </Link>{' '}
@@ -208,7 +208,7 @@ export const CookieConsentBanner: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-neutral-600 font-light leading-relaxed">
-                  Required for essential store features: keeping selected perfumes in your bag, authenticating client accounts, CSRF token security, and tokenizing advance payments through PCI-DSS Level 1 compliant Razorpay. Cannot be switched off.
+                  Required for essential store features: keeping selected perfumes in your bag, authenticating client accounts, CSRF token security, and tokenizing advance payments through PCI-DSS Level 1 compliant PhonePe for Business. Cannot be switched off.
                 </p>
               </div>
 
