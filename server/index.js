@@ -1428,6 +1428,336 @@ app.get('/api/admin/subscribers', adminLimiter, requireAdmin, async (req, res) =
   }
 });
 
+// --- 7C. CUSTOMER RATINGS & REVIEWS APIS ---
+let memoryReviews = [];
+
+const getStoredReviews = async () => {
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('store_settings')
+        .select('value')
+        .eq('key', 'reviews')
+        .maybeSingle();
+      if (!error && Array.isArray(data?.value)) {
+        return data.value;
+      }
+    } catch (e) {
+      console.warn('Error fetching reviews from store_settings:', e.message);
+    }
+  }
+  return memoryReviews;
+};
+
+const saveStoredReviews = async (reviewsList) => {
+  memoryReviews = reviewsList;
+  if (supabase) {
+    const { error } = await supabase
+      .from('store_settings')
+      .upsert({ key: 'reviews', value: reviewsList });
+    if (error) throw new Error(error.message);
+  }
+};
+
+const syncProductRatingStats = async (productId, allReviews) => {
+  if (!supabase || !productId) return;
+  try {
+    const approved = allReviews.filter((r) => r.product_id === productId && r.status === 'approved');
+    if (approved.length === 0) return;
+    const avg = Number(
+      (approved.reduce((sum, r) => sum + Number(r.rating || 5), 0) / approved.length).toFixed(1)
+    );
+    await supabase
+      .from('products')
+      .update({ rating: avg, review_count: approved.length })
+      .eq('id', productId);
+  } catch (e) {
+    console.warn('Could not sync product aggregate rating:', e.message);
+  }
+};
+
+const sanitizePublicReview = (r) => ({
+  id: r.id,
+  product_id: r.product_id,
+  product_name: r.product_name,
+  product_slug: r.product_slug,
+  reviewer_name: r.reviewer_name,
+  rating: r.rating,
+  title: r.title,
+  comment: r.comment,
+  longevity_rating: r.longevity_rating,
+  sillage_rating: r.sillage_rating,
+  photos: Array.isArray(r.photos) ? r.photos : [],
+  is_verified_buyer: !!r.is_verified_buyer,
+  status: r.status,
+  featured_on_home: !!r.featured_on_home,
+  helpful_count: Number(r.helpful_count) || 0,
+  admin_reply: r.admin_reply || '',
+  admin_replied_at: r.admin_replied_at || '',
+  created_at: r.created_at,
+});
+
+app.get('/api/reviews', async (req, res) => {
+  try {
+    const { productId, featured } = req.query;
+    const all = await getStoredReviews();
+    let approved = all.filter((r) => r && r.status === 'approved');
+    if (productId) {
+      approved = approved.filter((r) => r.product_id === String(productId));
+    }
+    if (featured === 'true') {
+      const explicitFeatured = approved.filter((r) => r.featured_on_home);
+      approved = explicitFeatured.length > 0 ? explicitFeatured : approved.filter((r) => r.rating >= 4);
+    }
+    approved.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    return res.json({ success: true, reviews: approved.map(sanitizePublicReview) });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/reviews/upload-photo', orderLimiter, async (req, res) => {
+  try {
+    const { fileData, fileName, contentType } = req.body;
+    if (!fileData) {
+      return res.status(400).json({ success: false, error: 'Image data is required.' });
+    }
+    if (!supabase) {
+      return res.json({ success: true, url: fileData });
+    }
+    const base64Content = String(fileData).replace(/^data:[^;]+;base64,/, '');
+    const buffer = Buffer.from(base64Content, 'base64');
+    if (buffer.length > 3 * 1024 * 1024) {
+      return res.status(400).json({ success: false, error: 'Review photo must be under 3MB.' });
+    }
+    const rawExt = (String(fileName || 'photo.jpg').split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const safeExt = ['jpg', 'jpeg', 'png', 'webp'].includes(rawExt) ? rawExt : 'jpg';
+    const filePath = `reviews/${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${safeExt}`;
+
+    const { error } = await supabase.storage
+      .from('product-images')
+      .upload(filePath, buffer, {
+        contentType: contentType || 'image/jpeg',
+        upsert: true,
+      });
+
+    if (error) {
+      return res.status(500).json({ success: false, error: error.message });
+    }
+    const { data: publicData } = supabase.storage.from('product-images').getPublicUrl(filePath);
+    return res.json({ success: true, url: publicData.publicUrl });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message || 'Failed to upload review photo' });
+  }
+});
+
+app.post('/api/reviews', orderLimiter, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const productId = sanitizeText(body.product_id || '', 100);
+    const reviewerName = sanitizeText(body.reviewer_name || '', 80);
+    const reviewerEmail = body.reviewer_email ? sanitizeEmail(body.reviewer_email) : '';
+    const orderNumber = body.order_number ? sanitizeText(body.order_number.toUpperCase(), 40) : '';
+    const rating = Math.min(5, Math.max(1, parseInt(body.rating, 10) || 5));
+    const longevityRating = body.longevity_rating ? Math.min(5, Math.max(1, parseInt(body.longevity_rating, 10))) : undefined;
+    const sillageRating = body.sillage_rating ? Math.min(5, Math.max(1, parseInt(body.sillage_rating, 10))) : undefined;
+    const title = body.title ? sanitizeText(body.title, 120) : '';
+    const comment = sanitizeMultiline(body.comment || '', 1500);
+    const photos = Array.isArray(body.photos)
+      ? body.photos.filter((u) => typeof u === 'string' && u.length > 0).slice(0, 3)
+      : [];
+
+    if (!productId || !reviewerName || !comment) {
+      return res.status(400).json({ success: false, error: 'Product, your name, and review comment are required.' });
+    }
+
+    // Check store settings for moderation mode & reward coupon
+    let moderationMode = 'smart_auto';
+    let rewardCouponCode = '';
+    let isVerifiedBuyer = false;
+
+    if (supabase) {
+      const { data: genData } = await supabase
+        .from('store_settings')
+        .select('value')
+        .eq('key', 'general')
+        .maybeSingle();
+
+      if (genData?.value) {
+        if (genData.value.reviews_enabled === false) {
+          return res.status(403).json({ success: false, error: 'Product reviews are currently disabled.' });
+        }
+        moderationMode = genData.value.reviews_moderation_mode || 'smart_auto';
+        rewardCouponCode = genData.value.reviews_reward_coupon_code || '';
+      }
+
+      // Automatic Verified Buyer check against real orders
+      if (orderNumber || reviewerEmail) {
+        try {
+          let orderMatch = null;
+          if (orderNumber) {
+            const { data } = await supabase
+              .from('orders')
+              .select('id, payment_status')
+              .eq('order_number', orderNumber)
+              .maybeSingle();
+            orderMatch = data;
+          }
+          if (!orderMatch && reviewerEmail) {
+            const { data } = await supabase
+              .from('orders')
+              .select('id, payment_status')
+              .eq('customer_email', reviewerEmail)
+              .eq('payment_status', 'paid')
+              .limit(1);
+            orderMatch = Array.isArray(data) && data.length > 0 ? data[0] : null;
+          }
+          if (orderMatch) {
+            isVerifiedBuyer = true;
+          }
+        } catch (e) {}
+      }
+    }
+
+    let status = 'pending';
+    if (moderationMode === 'auto_all') {
+      status = 'approved';
+    } else if (moderationMode === 'smart_auto') {
+      status = isVerifiedBuyer || rating >= 4 ? 'approved' : 'pending';
+    }
+
+    const newReview = {
+      id: `rev-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      product_id: productId,
+      product_name: sanitizeText(body.product_name || '', 120),
+      product_slug: sanitizeText(body.product_slug || '', 120),
+      reviewer_name: reviewerName,
+      reviewer_email: reviewerEmail,
+      order_number: orderNumber,
+      rating,
+      title,
+      comment,
+      longevity_rating: longevityRating,
+      sillage_rating: sillageRating,
+      photos,
+      is_verified_buyer: isVerifiedBuyer,
+      status,
+      featured_on_home: false,
+      helpful_count: 0,
+      created_at: new Date().toISOString(),
+    };
+
+    const existing = await getStoredReviews();
+    const updated = [newReview, ...existing];
+    await saveStoredReviews(updated);
+
+    if (status === 'approved') {
+      await syncProductRatingStats(productId, updated);
+    }
+
+    return res.json({
+      success: true,
+      review: sanitizePublicReview(newReview),
+      autoApproved: status === 'approved',
+      rewardCouponCode: photos.length > 0 && rewardCouponCode ? rewardCouponCode : '',
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message || 'Failed to submit review' });
+  }
+});
+
+app.post('/api/reviews/:id/helpful', orderLimiter, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const all = await getStoredReviews();
+    const idx = all.findIndex((r) => r.id === id);
+    if (idx === -1) return res.status(404).json({ success: false, error: 'Review not found' });
+
+    all[idx] = {
+      ...all[idx],
+      helpful_count: (Number(all[idx].helpful_count) || 0) + 1,
+    };
+    await saveStoredReviews(all);
+    return res.json({ success: true, helpful_count: all[idx].helpful_count });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/admin/reviews', adminLimiter, requireAdmin, async (req, res) => {
+  try {
+    const all = await getStoredReviews();
+    all.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    return res.json({ success: true, reviews: all });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/reviews', adminLimiter, requireAdmin, async (req, res) => {
+  try {
+    const { review } = req.body || {};
+    if (!review || !review.product_id || !review.reviewer_name || !review.comment) {
+      return res.status(400).json({ success: false, error: 'Product, reviewer name, and comment are required.' });
+    }
+
+    const all = await getStoredReviews();
+    const idx = review.id ? all.findIndex((r) => r.id === review.id) : -1;
+
+    const savedItem = {
+      ...(idx >= 0 ? all[idx] : {}),
+      id: review.id || `rev-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      product_id: String(review.product_id),
+      product_name: review.product_name || (idx >= 0 ? all[idx].product_name : ''),
+      product_slug: review.product_slug || (idx >= 0 ? all[idx].product_slug : ''),
+      reviewer_name: sanitizeText(review.reviewer_name, 80),
+      reviewer_email: review.reviewer_email ? sanitizeEmail(review.reviewer_email) : (idx >= 0 ? all[idx].reviewer_email : ''),
+      order_number: review.order_number ? sanitizeText(review.order_number, 40) : (idx >= 0 ? all[idx].order_number : ''),
+      rating: Math.min(5, Math.max(1, Number(review.rating) || 5)),
+      title: review.title ? sanitizeText(review.title, 120) : '',
+      comment: sanitizeMultiline(review.comment, 1500),
+      longevity_rating: review.longevity_rating ? Math.min(5, Math.max(1, Number(review.longevity_rating))) : undefined,
+      sillage_rating: review.sillage_rating ? Math.min(5, Math.max(1, Number(review.sillage_rating))) : undefined,
+      photos: Array.isArray(review.photos) ? review.photos.slice(0, 3) : [],
+      is_verified_buyer: review.is_verified_buyer !== undefined ? !!review.is_verified_buyer : true,
+      status: review.status || 'approved',
+      featured_on_home: !!review.featured_on_home,
+      helpful_count: Number(review.helpful_count ?? (idx >= 0 ? all[idx].helpful_count : 0)) || 0,
+      admin_reply: review.admin_reply !== undefined ? sanitizeMultiline(review.admin_reply, 800) : (idx >= 0 ? all[idx].admin_reply : ''),
+      admin_replied_at: review.admin_reply ? new Date().toISOString() : (idx >= 0 ? all[idx].admin_replied_at : undefined),
+      created_at: review.created_at || (idx >= 0 ? all[idx].created_at : new Date().toISOString()),
+    };
+
+    if (idx >= 0) {
+      all[idx] = savedItem;
+    } else {
+      all.unshift(savedItem);
+    }
+
+    await saveStoredReviews(all);
+    await syncProductRatingStats(savedItem.product_id, all);
+    return res.json({ success: true, review: savedItem });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.delete('/api/admin/reviews/:id', adminLimiter, requireAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const all = await getStoredReviews();
+    const target = all.find((r) => r.id === id);
+    const filtered = all.filter((r) => r.id !== id);
+    await saveStoredReviews(filtered);
+    if (target?.product_id) {
+      await syncProductRatingStats(target.product_id, filtered);
+    }
+    return res.json({ success: true, id });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // --- 7. SHIPROCKET LOGISTICS & DELIVERY APIS ---
 
 // Test Shiprocket API Connection

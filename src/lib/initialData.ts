@@ -53,6 +53,12 @@ export const initialSettings: StoreSettings = {
   about_cta_tag: "Online Fragrance Atelier",
   about_cta_title: "Experience Fine Fragrances At Your Doorstep",
   about_cta_description: "Without the overhead of traditional retail showrooms, Aleez Perfumes delivers exceptional quality, custom presentation packaging, and express pan-India insured shipping directly to your hands.",
+  reviews_enabled: true,
+  reviews_moderation_mode: "smart_auto",
+  reviews_allow_photos: true,
+  reviews_show_scent_meters: true,
+  reviews_show_homepage_strip: true,
+  reviews_reward_coupon_code: "",
 };
 
 export const initialCategories: Category[] = [

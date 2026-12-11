@@ -225,6 +225,37 @@ export interface StoreSettings {
   about_cta_tag?: string;
   about_cta_title?: string;
   about_cta_description?: string;
+
+  // Customer Ratings & Reviews Settings
+  reviews_enabled?: boolean;
+  reviews_moderation_mode?: 'smart_auto' | 'manual_all' | 'auto_all';
+  reviews_allow_photos?: boolean;
+  reviews_show_scent_meters?: boolean;
+  reviews_show_homepage_strip?: boolean;
+  reviews_reward_coupon_code?: string;
+}
+
+export interface ProductReview {
+  id: string;
+  product_id: string;
+  product_name?: string;
+  product_slug?: string;
+  reviewer_name: string;
+  reviewer_email?: string;
+  order_number?: string;
+  rating: number; // 1 to 5
+  title?: string;
+  comment: string;
+  longevity_rating?: number; // 1 to 5
+  sillage_rating?: number; // 1 to 5
+  photos?: string[];
+  is_verified_buyer: boolean;
+  status: 'approved' | 'pending' | 'hidden';
+  featured_on_home?: boolean;
+  helpful_count: number;
+  admin_reply?: string;
+  admin_replied_at?: string;
+  created_at: string;
 }
 
 export interface RazorpayOptions {

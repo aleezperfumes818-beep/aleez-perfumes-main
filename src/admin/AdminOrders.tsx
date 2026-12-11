@@ -16,6 +16,7 @@ import {
   Download,
   Lock,
   Printer,
+  Star,
 } from 'lucide-react';
 import { dbService } from '../lib/supabase';
 import { Order, OrderStatus } from '../types';
@@ -559,6 +560,34 @@ export const AdminOrders: React.FC = () => {
                       <span className="truncate">Cancelled Msg</span>
                     </a>
                   </div>
+
+                  {(() => {
+                    const cleanDigits = (selectedOrder.customer_phone || '').replace(/\D/g, '');
+                    const phoneWithCode =
+                      cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
+                    const firstItem = selectedOrder.items?.[0];
+                    const reviewPortalUrl = `${window.location.origin}/collections`;
+                    const msgText = `Hi ${selectedOrder.customer_name}, thank you for ordering ${
+                      firstItem?.product_name || 'your Aleez fragrance'
+                    } (Order #${
+                      selectedOrder.order_number
+                    })! We would truly value your review on how it wears and performs: ${reviewPortalUrl} — enter Order #${
+                      selectedOrder.order_number
+                    } on the product page to get your Verified Buyer badge.`;
+                    const waUrl = `https://wa.me/${phoneWithCode}?text=${encodeURIComponent(msgText)}`;
+
+                    return (
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1.5 w-full p-2 bg-white border border-luxury-border hover:border-black rounded text-black flex items-center justify-center space-x-1.5 text-[10px] font-semibold uppercase tracking-wider transition-colors"
+                      >
+                        <Star className="w-3 h-3 fill-black text-black shrink-0" />
+                        <span>Request Review on WhatsApp</span>
+                      </a>
+                    );
+                  })()}
                 </div>
               </div>
 

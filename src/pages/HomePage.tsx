@@ -22,6 +22,7 @@ import { QuickViewModal } from '../components/QuickViewModal';
 import { SkewedCarousel } from '../components/ui/SkewedCarousel';
 import { FilamentField } from '../components/ui/FilamentField';
 import { SignatureFragrances } from '../components/ui/SignatureFragrances';
+import { HomeReviewsStrip } from '../components/HomeReviewsStrip';
 import { Product, Category, HomepageContent } from '../types';
 import { dbService } from '../lib/supabase';
 import { initialHomepageContent, initialProducts, initialCategories } from '../lib/initialData';
@@ -850,6 +851,11 @@ export const HomePage: React.FC = () => {
           })}
         </div>
       </section>
+
+      {/* ========================================================================= */}
+      {/* 6B. VERIFIED CLIENT REVIEWS                                               */}
+      {/* ========================================================================= */}
+      <HomeReviewsStrip />
 
       {/* ========================================================================= */}
       {/* 7. NEWSLETTER                                                             */}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Heart,
@@ -15,11 +15,12 @@ import {
   X,
   ArrowRight,
 } from 'lucide-react';
-import { Product } from '../../types';
+import { Product, ProductReview } from '../../types';
 import { useCart } from '../../context/CartContext';
 import { useWishlist } from '../../context/WishlistContext';
 import { useSettings } from '../../context/SettingsContext';
 import { ProductCard, inspiredByMap } from '../ProductCard';
+import { ProductReviewsSection, StarRatingDisplay } from '../ProductReviewsSection';
 
 interface EcommerceProductPageProps {
   product: Product;
@@ -37,13 +38,91 @@ export const EcommerceProductPage: React.FC<EcommerceProductPageProps> = ({
   const navigate = useNavigate();
   const { addToCart, setIsCartOpen } = useCart();
   const { isInWishlist, toggleWishlist } = useWishlist();
-  const { formatPrice, getWhatsAppUrl } = useSettings();
+  const { settings, formatPrice, getWhatsAppUrl } = useSettings();
 
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [justAdded, setJustAdded] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [isZoomModalOpen, setIsZoomModalOpen] = useState(false);
+  const [reviewStats, setReviewStats] = useState<{ average: number; count: number; reviews: ProductReview[] }>({
+    average: product.rating || 0,
+    count: product.review_count || 0,
+    reviews: [],
+  });
+
+  useEffect(() => {
+    setReviewStats({
+      average: product.rating || 0,
+      count: product.review_count || 0,
+      reviews: [],
+    });
+  }, [product.id, product.rating, product.review_count]);
+
+  useEffect(() => {
+    const scriptId = 'product-jsonld';
+    let script = document.getElementById(scriptId) as HTMLScriptElement | null;
+    if (!script) {
+      script = document.createElement('script');
+      script.id = scriptId;
+      script.type = 'application/ld+json';
+      document.head.appendChild(script);
+    }
+
+    const baseUrl = window.location.origin;
+    const productImage = product.images?.[0]?.image_url;
+    const offerPrice = product.sale_price_50ml ?? product.sale_price ?? product.price_50ml ?? product.price;
+    const jsonLd: Record<string, any> = {
+      '@context': 'https://schema.org/',
+      '@type': 'Product',
+      name: product.name,
+      description: product.description || `${product.name} — luxury handcrafted extrait de parfum.`,
+      image: productImage ? [productImage] : undefined,
+      brand: {
+        '@type': 'Brand',
+        name: settings.brand_name || 'Aleez Perfumes',
+      },
+      offers: {
+        '@type': 'Offer',
+        url: `${baseUrl}/product/${product.slug}`,
+        priceCurrency: settings.currency || 'INR',
+        price: offerPrice,
+        availability: product.stock_quantity > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+      },
+    };
+
+    if (settings.reviews_enabled !== false && reviewStats.count > 0 && reviewStats.average > 0) {
+      jsonLd.aggregateRating = {
+        '@type': 'AggregateRating',
+        ratingValue: Number(reviewStats.average.toFixed(1)),
+        reviewCount: reviewStats.count,
+      };
+      if (reviewStats.reviews.length > 0) {
+        jsonLd.review = reviewStats.reviews.slice(0, 5).map((rev) => ({
+          '@type': 'Review',
+          author: {
+            '@type': 'Person',
+            name: rev.reviewer_name,
+          },
+          datePublished: (rev.created_at || '').slice(0, 10) || undefined,
+          reviewBody: rev.comment,
+          name: rev.title || undefined,
+          reviewRating: {
+            '@type': 'Rating',
+            ratingValue: rev.rating,
+            bestRating: 5,
+            worstRating: 1,
+          },
+        }));
+      }
+    }
+
+    script.textContent = JSON.stringify(jsonLd);
+    return () => {
+      const existing = document.getElementById(scriptId);
+      if (existing) existing.remove();
+    };
+  }, [product, reviewStats, settings.currency, settings.reviews_enabled, settings.brand_name]);
 
   // Determine available size options for this product
   const defaultSizeOptions = [
@@ -288,6 +367,20 @@ export const EcommerceProductPage: React.FC<EcommerceProductPageProps> = ({
             <h1 className="font-serif text-3xl sm:text-4xl text-black font-normal leading-tight">
               {product.name}
             </h1>
+
+            {settings.reviews_enabled !== false && (
+              <a
+                href="#customer-reviews"
+                className="inline-flex items-center gap-2.5 pt-1 group focus:outline-none"
+              >
+                <StarRatingDisplay rating={reviewStats.average || 5} size="sm" />
+                <span className="text-xs font-medium text-neutral-700 group-hover:text-black group-hover:underline">
+                  {(reviewStats.average || 0) > 0
+                    ? `${reviewStats.average.toFixed(1)} (${reviewStats.count || 0} ${reviewStats.count === 1 ? 'Review' : 'Reviews'})`
+                    : 'Be the first to review'}
+                </span>
+              </a>
+            )}
 
             {/* Inspired-By Badge */}
             {(product.inspired_by || (product.name && inspiredByMap[product.name])) && (
@@ -677,6 +770,11 @@ export const EcommerceProductPage: React.FC<EcommerceProductPageProps> = ({
           </div>
         </div>
       )}
+
+      {/* ========================================================================= */}
+      {/* CUSTOMER REVIEWS & SCENT PERFORMANCE                                      */}
+      {/* ========================================================================= */}
+      <ProductReviewsSection product={product} onStatsLoaded={setReviewStats} />
 
       {/* ========================================================================= */}
       {/* RELATED RECOMMENDATIONS ("YOU MAY ALSO LIKE")                             */}

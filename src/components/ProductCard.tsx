@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Heart, ShoppingBag, Eye, Check } from 'lucide-react';
+import { Heart, ShoppingBag, Eye, Check, Star } from 'lucide-react';
 import { Product } from '../types';
 import { useCart } from '../context/CartContext';
 import { useWishlist } from '../context/WishlistContext';
@@ -23,7 +23,7 @@ export const inspiredByMap: Record<string, string> = {
 export const ProductCard: React.FC<ProductCardProps> = ({ product, onQuickView }) => {
   const { addToCart } = useCart();
   const { isInWishlist, toggleWishlist } = useWishlist();
-  const { formatPrice } = useSettings();
+  const { settings, formatPrice } = useSettings();
   const [isAdding, setIsAdding] = useState(false);
   const [justAdded, setJustAdded] = useState(false);
 
@@ -179,6 +179,14 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onQuickView }
               {product.name}
             </h3>
           </Link>
+
+          {settings.reviews_enabled !== false && (product.rating || 0) > 0 && (
+            <div className="flex items-center gap-1 pt-0.5 text-[11px] text-neutral-700">
+              <Star className="w-3 h-3 fill-black text-black" />
+              <span className="font-medium text-black">{Number(product.rating).toFixed(1)}</span>
+              <span className="text-neutral-400">({product.review_count || 0})</span>
+            </div>
+          )}
 
           {/* Fragrance Notes hint if available */}
           {product.top_notes && (
