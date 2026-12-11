@@ -92,6 +92,16 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
 
   useEffect(() => {
     let active = true;
+    setFilterMode('all');
+    setStarFilter(null);
+    setIsWriting(false);
+    setSubmitMessage(null);
+    setTitle('');
+    setComment('');
+    setPhotos([]);
+    setRating(5);
+    setLongevityRating(5);
+    setSillageRating(4);
     setLoading(true);
     reviewService
       .getProductReviews(product.id)
@@ -100,6 +110,11 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
         setReviews(list);
         const st = computeReviewStats(list, product.rating, list.length > 0 ? list.length : 0);
         onStatsLoaded?.({ average: st.average, count: st.count, reviews: list });
+        if (window.location.hash === '#customer-reviews') {
+          setTimeout(() => {
+            document.getElementById('customer-reviews')?.scrollIntoView({ behavior: 'smooth' });
+          }, 120);
+        }
       })
       .finally(() => {
         if (active) setLoading(false);

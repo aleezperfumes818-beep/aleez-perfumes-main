@@ -140,6 +140,15 @@ export const orderLimiter = createRateLimiter({
 });
 
 /**
+ * Review & Photo Interaction Limiter: 50 requests per 10 minutes
+ */
+export const reviewLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  max: 50,
+  message: 'Too many review submissions or votes. Please wait a moment before trying again.',
+});
+
+/**
  * Email Dispatch Limiter: 8 requests per 15 minutes
  * Protects Resend quota against notification flooding and email bombing.
  */

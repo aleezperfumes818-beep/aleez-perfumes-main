@@ -10,7 +10,7 @@ import { sendWelcomeEmail, sendOrderConfirmationEmail, sendAdminOrderNotificatio
 import { sanitizeText, sanitizeEmail, sanitizePhone, sanitizePincode, sanitizeMultiline } from './sanitize.js';
 import { createShiprocketOrder, generateShippingLabel, trackShipment, getShiprocketToken, calculateShiprocketRates } from './shiprocketService.js';
 import { sendWhatsAppNotification, buildWhatsAppTemplate } from './whatsappService.js';
-import { globalApiLimiter, authLimiter, orderLimiter, emailLimiter, adminLimiter } from './rateLimit.js';
+import { globalApiLimiter, authLimiter, orderLimiter, emailLimiter, adminLimiter, reviewLimiter } from './rateLimit.js';
 
 dotenv.config();
 
@@ -1516,7 +1516,7 @@ app.get('/api/reviews', async (req, res) => {
   }
 });
 
-app.post('/api/reviews/upload-photo', orderLimiter, async (req, res) => {
+app.post('/api/reviews/upload-photo', reviewLimiter, async (req, res) => {
   try {
     const { fileData, fileName, contentType } = req.body;
     if (!fileData) {
@@ -1551,13 +1551,15 @@ app.post('/api/reviews/upload-photo', orderLimiter, async (req, res) => {
   }
 });
 
-app.post('/api/reviews', orderLimiter, async (req, res) => {
+app.post('/api/reviews', reviewLimiter, async (req, res) => {
   try {
     const body = req.body || {};
     const productId = sanitizeText(body.product_id || '', 100);
     const reviewerName = sanitizeText(body.reviewer_name || '', 80);
     const reviewerEmail = body.reviewer_email ? sanitizeEmail(body.reviewer_email) : '';
-    const orderNumber = body.order_number ? sanitizeText(body.order_number.toUpperCase(), 40) : '';
+    const orderNumber = body.order_number
+      ? sanitizeText(String(body.order_number).trim().replace(/^#/, '').toUpperCase(), 40)
+      : '';
     const rating = Math.min(5, Math.max(1, parseInt(body.rating, 10) || 5));
     const longevityRating = body.longevity_rating ? Math.min(5, Math.max(1, parseInt(body.longevity_rating, 10))) : undefined;
     const sillageRating = body.sillage_rating ? Math.min(5, Math.max(1, parseInt(body.sillage_rating, 10))) : undefined;
@@ -1575,6 +1577,8 @@ app.post('/api/reviews', orderLimiter, async (req, res) => {
     let moderationMode = 'smart_auto';
     let rewardCouponCode = '';
     let isVerifiedBuyer = false;
+    let resolvedProductName = sanitizeText(body.product_name || '', 120);
+    let resolvedProductSlug = sanitizeText(body.product_slug || '', 120);
 
     if (supabase) {
       const { data: genData } = await supabase
@@ -1591,6 +1595,20 @@ app.post('/api/reviews', orderLimiter, async (req, res) => {
         rewardCouponCode = genData.value.reviews_reward_coupon_code || '';
       }
 
+      if (!resolvedProductName || !resolvedProductSlug) {
+        try {
+          const { data: prodRow } = await supabase
+            .from('products')
+            .select('name, slug')
+            .eq('id', productId)
+            .maybeSingle();
+          if (prodRow) {
+            if (!resolvedProductName) resolvedProductName = prodRow.name || '';
+            if (!resolvedProductSlug) resolvedProductSlug = prodRow.slug || '';
+          }
+        } catch (e) {}
+      }
+
       // Automatic Verified Buyer check against real orders
       if (orderNumber || reviewerEmail) {
         try {
@@ -1599,15 +1617,17 @@ app.post('/api/reviews', orderLimiter, async (req, res) => {
             const { data } = await supabase
               .from('orders')
               .select('id, payment_status')
-              .eq('order_number', orderNumber)
+              .ilike('order_number', orderNumber)
               .maybeSingle();
-            orderMatch = data;
+            if (data && data.payment_status !== 'failed' && data.payment_status !== 'refunded') {
+              orderMatch = data;
+            }
           }
           if (!orderMatch && reviewerEmail) {
             const { data } = await supabase
               .from('orders')
               .select('id, payment_status')
-              .eq('customer_email', reviewerEmail)
+              .ilike('customer_email', reviewerEmail)
               .eq('payment_status', 'paid')
               .limit(1);
             orderMatch = Array.isArray(data) && data.length > 0 ? data[0] : null;
@@ -1629,8 +1649,8 @@ app.post('/api/reviews', orderLimiter, async (req, res) => {
     const newReview = {
       id: `rev-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
       product_id: productId,
-      product_name: sanitizeText(body.product_name || '', 120),
-      product_slug: sanitizeText(body.product_slug || '', 120),
+      product_name: resolvedProductName,
+      product_slug: resolvedProductSlug,
       reviewer_name: reviewerName,
       reviewer_email: reviewerEmail,
       order_number: orderNumber,
@@ -1666,7 +1686,7 @@ app.post('/api/reviews', orderLimiter, async (req, res) => {
   }
 });
 
-app.post('/api/reviews/:id/helpful', orderLimiter, async (req, res) => {
+app.post('/api/reviews/:id/helpful', reviewLimiter, async (req, res) => {
   try {
     const { id } = req.params;
     const all = await getStoredReviews();
@@ -1724,7 +1744,10 @@ app.post('/api/admin/reviews', adminLimiter, requireAdmin, async (req, res) => {
       featured_on_home: !!review.featured_on_home,
       helpful_count: Number(review.helpful_count ?? (idx >= 0 ? all[idx].helpful_count : 0)) || 0,
       admin_reply: review.admin_reply !== undefined ? sanitizeMultiline(review.admin_reply, 800) : (idx >= 0 ? all[idx].admin_reply : ''),
-      admin_replied_at: review.admin_reply ? new Date().toISOString() : (idx >= 0 ? all[idx].admin_replied_at : undefined),
+      admin_replied_at:
+        review.admin_reply !== undefined
+          ? (review.admin_reply ? new Date().toISOString() : '')
+          : (idx >= 0 ? all[idx].admin_replied_at : undefined),
       created_at: review.created_at || (idx >= 0 ? all[idx].created_at : new Date().toISOString()),
     };
 

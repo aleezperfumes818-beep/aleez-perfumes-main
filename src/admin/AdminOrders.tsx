@@ -566,7 +566,9 @@ export const AdminOrders: React.FC = () => {
                     const phoneWithCode =
                       cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
                     const firstItem = selectedOrder.items?.[0];
-                    const reviewPortalUrl = `${window.location.origin}/collections`;
+                    const reviewPortalUrl = firstItem?.product_name
+                      ? `${window.location.origin}/shop?search=${encodeURIComponent(firstItem.product_name)}`
+                      : `${window.location.origin}/collections`;
                     const msgText = `Hi ${selectedOrder.customer_name}, thank you for ordering ${
                       firstItem?.product_name || 'your Aleez fragrance'
                     } (Order #${

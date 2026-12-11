@@ -109,16 +109,17 @@ const fetchAllReviewsDirect = async (): Promise<ProductReview[] | null> => {
   return null;
 };
 
-const saveAllReviewsDirect = async (list: ProductReview[]): Promise<boolean> => {
+const saveAllReviewsDirect = async (list: ProductReview[]): Promise<{ ok: boolean; error?: string }> => {
   saveCachedReviews(list);
-  if (!supabase) return false;
+  if (!supabase) return { ok: false };
   try {
     const { error } = await supabase
       .from('store_settings')
       .upsert({ key: 'reviews', value: list }, { onConflict: 'key' });
-    return !error;
-  } catch {
-    return false;
+    if (error) return { ok: false, error: error.message };
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Supabase error' };
   }
 };
 
@@ -303,10 +304,13 @@ export const reviewService = {
       }
     } catch {}
 
-    // Direct Supabase & local fallback if backend Express unavailable or unconfigured
+    // Direct Supabase fallback if Express endpoint is unavailable (e.g. local Vite-only dev)
     let isVerifiedBuyer = false;
     let moderationMode = 'smart_auto';
     let rewardCouponCode = '';
+    const cleanOrderNumber = payload.order_number
+      ? payload.order_number.trim().replace(/^#/, '').toUpperCase()
+      : '';
 
     try {
       const settings = await dbService.getSettings();
@@ -316,26 +320,28 @@ export const reviewService = {
       moderationMode = settings.reviews_moderation_mode || 'smart_auto';
       rewardCouponCode = settings.reviews_reward_coupon_code || '';
 
-      if (supabase && (payload.order_number || payload.reviewer_email)) {
-        if (payload.order_number) {
+      if (supabase && (cleanOrderNumber || payload.reviewer_email)) {
+        if (cleanOrderNumber) {
           const { data } = await supabase
             .from('orders')
-            .select('id')
-            .eq('order_number', payload.order_number.trim().toUpperCase())
+            .select('id, payment_status')
+            .ilike('order_number', cleanOrderNumber)
             .maybeSingle();
-          if (data) isVerifiedBuyer = true;
+          if (data && data.payment_status !== 'failed' && data.payment_status !== 'refunded') {
+            isVerifiedBuyer = true;
+          }
         }
         if (!isVerifiedBuyer && payload.reviewer_email) {
           const { data } = await supabase
             .from('orders')
             .select('id')
-            .eq('customer_email', payload.reviewer_email.trim().toLowerCase())
+            .ilike('customer_email', payload.reviewer_email.trim())
             .eq('payment_status', 'paid')
             .limit(1);
           if (Array.isArray(data) && data.length > 0) isVerifiedBuyer = true;
         }
-      } else if (payload.order_number) {
-        isVerifiedBuyer = /^ALZ-/i.test(payload.order_number.trim());
+      } else if (cleanOrderNumber) {
+        isVerifiedBuyer = /^ALZ-/i.test(cleanOrderNumber);
       }
     } catch {}
 
@@ -353,7 +359,7 @@ export const reviewService = {
       product_slug: payload.product_slug,
       reviewer_name: payload.reviewer_name,
       reviewer_email: payload.reviewer_email,
-      order_number: payload.order_number,
+      order_number: cleanOrderNumber || undefined,
       rating: payload.rating,
       longevity_rating: payload.longevity_rating,
       sillage_rating: payload.sillage_rating,
@@ -369,7 +375,15 @@ export const reviewService = {
 
     const existing = (await fetchAllReviewsDirect()) ?? getCachedReviews();
     const updated = [newReview, ...existing];
-    await saveAllReviewsDirect(updated);
+    const dbRes = await saveAllReviewsDirect(updated);
+
+    if (supabase && !dbRes.ok) {
+      return {
+        success: false,
+        error: 'Could not reach the review server right now. Please try again in a moment.',
+      };
+    }
+
     if (status === 'approved') {
       await syncProductStatsDirect(payload.product_id, updated);
     }
@@ -447,9 +461,9 @@ export const reviewService = {
         body: JSON.stringify({ review }),
       });
       const contentType = res.headers.get('content-type') || '';
-      if (res.ok && contentType.includes('application/json')) {
+      if (contentType.includes('application/json')) {
         const json = await res.json();
-        if (json.success && json.review) {
+        if (res.ok && json.success && json.review) {
           const cached = getCachedReviews();
           const idx = cached.findIndex((r) => r.id === json.review.id);
           if (idx >= 0) cached[idx] = json.review;
@@ -457,10 +471,17 @@ export const reviewService = {
           saveCachedReviews(cached);
           return json.review;
         }
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          throw new Error(json.error || 'Unauthorized admin action');
+        }
       }
-    } catch {}
+    } catch (err: any) {
+      if (err?.message && /Unauthorized|Forbidden|required/i.test(err.message)) {
+        throw err;
+      }
+    }
 
-    // Direct Supabase / Local persistence fallback
+    // Direct Supabase Admin session persistence fallback
     const existing = (await fetchAllReviewsDirect()) ?? getCachedReviews();
     const idx = review.id ? existing.findIndex((r) => r.id === review.id) : -1;
     const savedItem: ProductReview = {
@@ -471,7 +492,12 @@ export const reviewService = {
       product_slug: review.product_slug || (idx >= 0 ? existing[idx].product_slug : ''),
       reviewer_name: review.reviewer_name || (idx >= 0 ? existing[idx].reviewer_name : 'Verified Client'),
       reviewer_email: review.reviewer_email ?? (idx >= 0 ? existing[idx].reviewer_email : undefined),
-      order_number: review.order_number ?? (idx >= 0 ? existing[idx].order_number : undefined),
+      order_number:
+        review.order_number !== undefined
+          ? review.order_number.trim().replace(/^#/, '').toUpperCase()
+          : idx >= 0
+          ? existing[idx].order_number
+          : undefined,
       rating: Math.min(5, Math.max(1, Number(review.rating ?? (idx >= 0 ? existing[idx].rating : 5)))),
       title: review.title ?? (idx >= 0 ? existing[idx].title : ''),
       comment: review.comment || (idx >= 0 ? existing[idx].comment : ''),
@@ -483,7 +509,10 @@ export const reviewService = {
       featured_on_home: review.featured_on_home !== undefined ? !!review.featured_on_home : (idx >= 0 ? !!existing[idx].featured_on_home : false),
       helpful_count: Number(review.helpful_count ?? (idx >= 0 ? existing[idx].helpful_count : 0)) || 0,
       admin_reply: review.admin_reply !== undefined ? review.admin_reply : (idx >= 0 ? existing[idx].admin_reply : ''),
-      admin_replied_at: review.admin_reply ? new Date().toISOString() : (idx >= 0 ? existing[idx].admin_replied_at : undefined),
+      admin_replied_at:
+        review.admin_reply !== undefined
+          ? (review.admin_reply ? new Date().toISOString() : '')
+          : (idx >= 0 ? existing[idx].admin_replied_at : undefined),
       created_at: review.created_at || (idx >= 0 ? existing[idx].created_at : new Date().toISOString()),
     };
 
@@ -491,7 +520,10 @@ export const reviewService = {
     if (idx >= 0) nextList[idx] = savedItem;
     else nextList.unshift(savedItem);
 
-    await saveAllReviewsDirect(nextList);
+    const dbRes = await saveAllReviewsDirect(nextList);
+    if (supabase && !dbRes.ok) {
+      throw new Error(dbRes.error || 'Could not save review to database');
+    }
     await syncProductStatsDirect(savedItem.product_id, nextList);
     return savedItem;
   },
@@ -503,17 +535,29 @@ export const reviewService = {
         method: 'DELETE',
         headers,
       });
+      const contentType = res.headers.get('content-type') || '';
       if (res.ok) {
         const cached = getCachedReviews().filter((r) => r.id !== id);
         saveCachedReviews(cached);
         return;
       }
-    } catch {}
+      if (contentType.includes('application/json') && (res.status === 401 || res.status === 403)) {
+        const json = await res.json();
+        throw new Error(json.error || 'Unauthorized admin action');
+      }
+    } catch (err: any) {
+      if (err?.message && /Unauthorized|Forbidden/i.test(err.message)) {
+        throw err;
+      }
+    }
 
     const existing = (await fetchAllReviewsDirect()) ?? getCachedReviews();
     const target = existing.find((r) => r.id === id);
     const filtered = existing.filter((r) => r.id !== id);
-    await saveAllReviewsDirect(filtered);
+    const dbRes = await saveAllReviewsDirect(filtered);
+    if (supabase && !dbRes.ok) {
+      throw new Error(dbRes.error || 'Could not delete review from database');
+    }
     if (target?.product_id) {
       await syncProductStatsDirect(target.product_id, filtered);
     }

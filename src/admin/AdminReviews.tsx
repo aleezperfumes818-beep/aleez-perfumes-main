@@ -726,12 +726,12 @@ export const AdminReviews: React.FC = () => {
                       handleUpdateReview(
                         rev,
                         {
-                          admin_reply: (replyDrafts[rev.id] || '').trim() || undefined,
+                          admin_reply: (replyDrafts[rev.id] || '').trim(),
                           admin_replied_at: (replyDrafts[rev.id] || '').trim()
                             ? new Date().toISOString()
-                            : undefined,
+                            : '',
                         },
-                        'Store reply saved'
+                        (replyDrafts[rev.id] || '').trim() ? 'Store reply saved' : 'Store reply cleared'
                       )
                     }
                     className="px-4 py-2 bg-white border border-black text-black hover:bg-black hover:text-white text-xs font-semibold uppercase tracking-wider transition-colors disabled:opacity-50"
