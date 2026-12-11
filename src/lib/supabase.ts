@@ -507,6 +507,7 @@ export const dbService = {
       is_active: category.is_active !== undefined ? category.is_active : true,
     };
 
+    let savedCatToBackend = false;
     try {
       const authHeaders = await getAuthHeaders();
       const res = await fetch('/api/admin/categories', {
@@ -518,10 +519,35 @@ export const dbService = {
         const json = await res.json();
         if (json.category) {
           updatedCategory = { ...updatedCategory, ...json.category };
+          savedCatToBackend = true;
         }
       }
     } catch (err) {
       console.warn('Backend category save endpoint unreachable:', err);
+    }
+
+    if (!savedCatToBackend && supabase) {
+      try {
+        const { data: dbCat, error: dbCatErr } = await supabase
+          .from('categories')
+          .upsert({
+            id: updatedCategory.id,
+            name: updatedCategory.name,
+            slug: updatedCategory.slug,
+            description: updatedCategory.description || '',
+            image_url: updatedCategory.image_url || '',
+            display_order: updatedCategory.display_order,
+            is_active: updatedCategory.is_active,
+          })
+          .select('*')
+          .single();
+
+        if (!dbCatErr && dbCat) {
+          updatedCategory = { ...updatedCategory, ...dbCat };
+        }
+      } catch (directCatErr) {
+        console.warn('Direct Supabase category upsert fallback failed:', directCatErr);
+      }
     }
 
     const existingIdx = categories.findIndex(
@@ -631,6 +657,25 @@ export const dbService = {
       orders.unshift(order);
     }
     saveToStorage(STORAGE_KEYS.ORDERS, orders);
+
+    if (supabase && order.id) {
+      try {
+        await supabase
+          .from('orders')
+          .update({
+            order_status: order.order_status,
+            payment_status: order.payment_status,
+            awb_code: order.awb_code || null,
+            courier_name: order.courier_name || null,
+            tracking_url: order.tracking_url || null,
+            notes: order.notes || null,
+          })
+          .eq('id', order.id);
+      } catch (err) {
+        console.warn('Could not sync updated order fields to Supabase:', err);
+      }
+    }
+
     return order;
   },
 
@@ -696,7 +741,22 @@ export const dbService = {
     const updated = { ...current, ...settings };
     saveToStorage(STORAGE_KEYS.SETTINGS, updated);
 
-    if (supabase) {
+    let savedRemote = false;
+    try {
+      const authHeaders = await getAuthHeaders();
+      const res = await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ settings: updated }),
+      });
+      if (res.ok) {
+        savedRemote = true;
+      }
+    } catch (err) {
+      // Fallback below
+    }
+
+    if (!savedRemote && supabase) {
       try {
         await supabase
           .from('store_settings')
@@ -710,11 +770,44 @@ export const dbService = {
 
   // --- HOMEPAGE CONTENT ---
   async getHomepageContent(): Promise<HomepageContent> {
-    const sanitizeBespoke = (content: HomepageContent): HomepageContent => {
-      if (content.hero?.secondary_btn_text && /bespoke/i.test(content.hero.secondary_btn_text)) {
-        content.hero.secondary_btn_text = 'Custom Fragrance';
+    const mergeWithDefaults = (raw: any): HomepageContent => {
+      const merged: HomepageContent = {
+        ...initialHomepageContent,
+        ...(raw || {}),
+        hero: {
+          ...initialHomepageContent.hero,
+          ...(raw?.hero || {}),
+          trust_badges: raw?.hero?.trust_badges || initialHomepageContent.hero.trust_badges,
+        },
+        spotlight: { ...initialHomepageContent.spotlight, ...(raw?.spotlight || {}) },
+        specialties: {
+          ...initialHomepageContent.specialties,
+          ...(raw?.specialties || {}),
+          cards: raw?.specialties?.cards || initialHomepageContent.specialties.cards,
+        },
+        masterclass_squircles: {
+          ...initialHomepageContent.masterclass_squircles!,
+          ...(raw?.masterclass_squircles || {}),
+          cards: raw?.masterclass_squircles?.cards || initialHomepageContent.masterclass_squircles!.cards,
+        },
+        scented_delights: {
+          ...initialHomepageContent.scented_delights!,
+          ...(raw?.scented_delights || {}),
+          cards: raw?.scented_delights?.cards || initialHomepageContent.scented_delights!.cards,
+        },
+        bestsellers_section: { ...initialHomepageContent.bestsellers_section, ...(raw?.bestsellers_section || {}) },
+        bespoke_studio: {
+          ...initialHomepageContent.bespoke_studio,
+          ...(raw?.bespoke_studio || {}),
+          notes: raw?.bespoke_studio?.notes || initialHomepageContent.bespoke_studio.notes,
+        },
+        pillars: raw?.pillars || initialHomepageContent.pillars,
+        newsletter: { ...initialHomepageContent.newsletter, ...(raw?.newsletter || {}) },
+      };
+      if (merged.hero?.secondary_btn_text && /bespoke/i.test(merged.hero.secondary_btn_text)) {
+        merged.hero.secondary_btn_text = 'Custom Fragrance';
       }
-      return content;
+      return merged;
     };
 
     if (supabase) {
@@ -728,31 +821,45 @@ export const dbService = {
         );
 
         if (!error && data && data.value) {
-          return sanitizeBespoke({ ...initialHomepageContent, ...data.value });
+          return mergeWithDefaults(data.value);
         }
       } catch (err) {
         console.warn('Supabase fetch homepage content failed, using local/default:', err);
       }
     }
-    return sanitizeBespoke(getFromStorage<HomepageContent>(STORAGE_KEYS.HOMEPAGE, initialHomepageContent));
+    return mergeWithDefaults(getFromStorage<HomepageContent>(STORAGE_KEYS.HOMEPAGE, initialHomepageContent));
   },
 
   async saveHomepageContent(content: Partial<HomepageContent>): Promise<HomepageContent> {
     const current = await this.getHomepageContent();
-    const updated: HomepageContent = {
+      const updated: HomepageContent = {
+      ...initialHomepageContent,
       ...current,
       ...content,
-      hero: { ...current.hero, ...(content.hero || {}) },
-      spotlight: { ...current.spotlight, ...(content.spotlight || {}) },
+      hero: { ...initialHomepageContent.hero, ...current.hero, ...(content.hero || {}) },
+      spotlight: { ...initialHomepageContent.spotlight, ...current.spotlight, ...(content.spotlight || {}) },
       specialties: {
+        ...initialHomepageContent.specialties,
         ...current.specialties,
         ...(content.specialties || {}),
-        cards: content.specialties?.cards || current.specialties.cards,
+        cards: content.specialties?.cards || current.specialties.cards || initialHomepageContent.specialties.cards,
       },
-      bestsellers_section: { ...current.bestsellers_section, ...(content.bestsellers_section || {}) },
-      bespoke_studio: { ...current.bespoke_studio, ...(content.bespoke_studio || {}) },
-      pillars: content.pillars || current.pillars,
-      newsletter: { ...current.newsletter, ...(content.newsletter || {}) },
+      masterclass_squircles: {
+        ...initialHomepageContent.masterclass_squircles!,
+        ...(current.masterclass_squircles || {}),
+        ...(content.masterclass_squircles || {}),
+        cards: content.masterclass_squircles?.cards || current.masterclass_squircles?.cards || initialHomepageContent.masterclass_squircles!.cards,
+      },
+      scented_delights: {
+        ...initialHomepageContent.scented_delights!,
+        ...(current.scented_delights || {}),
+        ...(content.scented_delights || {}),
+        cards: content.scented_delights?.cards || current.scented_delights?.cards || initialHomepageContent.scented_delights!.cards,
+      },
+      bestsellers_section: { ...initialHomepageContent.bestsellers_section, ...current.bestsellers_section, ...(content.bestsellers_section || {}) },
+      bespoke_studio: { ...initialHomepageContent.bespoke_studio, ...current.bespoke_studio, ...(content.bespoke_studio || {}) },
+      pillars: content.pillars || current.pillars || initialHomepageContent.pillars,
+      newsletter: { ...initialHomepageContent.newsletter, ...current.newsletter, ...(content.newsletter || {}) },
     };
     saveToStorage(STORAGE_KEYS.HOMEPAGE, updated);
 

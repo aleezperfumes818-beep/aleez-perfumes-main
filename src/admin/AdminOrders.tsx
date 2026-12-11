@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
   ShoppingBag,
   Search,
@@ -14,6 +14,8 @@ import {
   X,
   ExternalLink,
   Download,
+  Lock,
+  Printer,
 } from 'lucide-react';
 import { dbService } from '../lib/supabase';
 import { Order, OrderStatus } from '../types';
@@ -23,11 +25,14 @@ import { whatsappService, WhatsAppTrigger } from '../lib/whatsappService';
 
 export const AdminOrders: React.FC = () => {
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [orderNoteDraft, setOrderNoteDraft] = useState('');
+  const [savingNote, setSavingNote] = useState(false);
 
   const { formatPrice, settings } = useSettings();
   const [dispatchingId, setDispatchingId] = useState<string | null>(null);
@@ -122,7 +127,10 @@ export const AdminOrders: React.FC = () => {
       const urlOrder = searchParams.get('order');
       if (urlOrder) {
         const found = allOrders.find((o) => o.order_number === urlOrder);
-        if (found) setSelectedOrder(found);
+        if (found) {
+          setSelectedOrder(found);
+          setOrderNoteDraft(found.notes || '');
+        }
       }
     } catch (err) {
       console.error('Error fetching admin orders:', err);
@@ -227,6 +235,34 @@ export const AdminOrders: React.FC = () => {
         </button>
       </div>
 
+      {/* Quick Status Tabs */}
+      <div className="flex flex-wrap items-center gap-2">
+        {[
+          { id: 'all', label: 'All Orders', count: orders.length },
+          { id: 'pending', label: 'Pending', count: orders.filter((o) => o.order_status === 'pending').length },
+          { id: 'confirmed', label: 'Confirmed', count: orders.filter((o) => o.order_status === 'confirmed').length },
+          { id: 'processing', label: 'Processing', count: orders.filter((o) => o.order_status === 'processing').length },
+          { id: 'shipped', label: 'Shipped', count: orders.filter((o) => o.order_status === 'shipped').length },
+          { id: 'delivered', label: 'Delivered', count: orders.filter((o) => o.order_status === 'delivered').length },
+        ].map((st) => (
+          <button
+            key={st.id}
+            type="button"
+            onClick={() => setStatusFilter(st.id)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center space-x-1.5 border ${
+              statusFilter === st.id
+                ? 'bg-black text-white border-black'
+                : 'bg-white text-stone-600 border-luxury-border hover:border-black'
+            }`}
+          >
+            <span>{st.label}</span>
+            <span className={`text-[10px] px-1.5 rounded-full font-mono ${statusFilter === st.id ? 'bg-white/20 text-white' : 'bg-stone-100 text-stone-700'}`}>
+              {st.count}
+            </span>
+          </button>
+        ))}
+      </div>
+
       {/* Filter and Search */}
       <div className="flex flex-col sm:flex-row gap-3 items-center justify-between bg-white p-4 rounded-xl border border-luxury-border shadow-sm">
         <div className="relative flex-1 w-full">
@@ -313,7 +349,7 @@ export const AdminOrders: React.FC = () => {
 
                     <td className="py-3 px-4">
                       <span className="text-stone-600 block">
-                        {ord.items?.length || 1} {(ord.items?.length || 1) === 1 ? 'bottle' : 'bottles'}
+                        {ord.items?.length || 1} {(ord.items?.length || 1) === 1 ? 'item' : 'items'}
                       </span>
                       <span className="font-mono font-bold text-luxury-gold block">
                         {formatPrice(ord.total_amount)}
@@ -350,7 +386,10 @@ export const AdminOrders: React.FC = () => {
 
                     <td className="py-3 px-4 text-right">
                       <button
-                        onClick={() => setSelectedOrder(ord)}
+                        onClick={() => {
+                          setSelectedOrder(ord);
+                          setOrderNoteDraft(ord.notes || '');
+                        }}
                         className="px-3 py-1 bg-luxury-gold/10 text-luxury-gold border border-luxury-gold/30 hover:bg-luxury-gold hover:text-white rounded text-[11px] uppercase tracking-wider font-semibold transition-colors"
                       >
                         Details
@@ -380,12 +419,40 @@ export const AdminOrders: React.FC = () => {
                   #{selectedOrder.order_number}
                 </h2>
               </div>
-              <button
-                onClick={() => setSelectedOrder(null)}
-                className="p-1 text-stone-400 hover:text-luxury-dark"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center space-x-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate(
+                      `/admin/coupons?returnOrder=${encodeURIComponent(selectedOrder.order_number)}&name=${encodeURIComponent(
+                        selectedOrder.customer_name || ''
+                      )}&phone=${encodeURIComponent(selectedOrder.customer_phone || '')}&amount=${encodeURIComponent(
+                        String(selectedOrder.subtotal || selectedOrder.total_amount || 0)
+                      )}`
+                    )
+                  }
+                  className="px-3 py-1.5 bg-purple-700 hover:bg-purple-800 text-white rounded text-[11px] font-semibold flex items-center space-x-1 transition-colors"
+                  title="Issue a Private Return Store Credit code for this order"
+                >
+                  <Lock className="w-3 h-3" />
+                  <span>Issue Return Credit</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3 py-1.5 bg-stone-100 hover:bg-stone-200 text-black rounded text-[11px] font-semibold flex items-center space-x-1 transition-colors"
+                  title="Print Order Slip"
+                >
+                  <Printer className="w-3 h-3" />
+                  <span className="hidden sm:inline">Print</span>
+                </button>
+                <button
+                  onClick={() => setSelectedOrder(null)}
+                  className="p-1 text-stone-400 hover:text-luxury-dark"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {/* Order Status Controller */}
@@ -504,11 +571,38 @@ export const AdminOrders: React.FC = () => {
                   {selectedOrder.shipping_city}, {selectedOrder.shipping_state}
                 </p>
                 <p className="font-mono text-stone-500">PIN: {selectedOrder.shipping_pincode}</p>
-                {selectedOrder.notes && (
-                  <p className="text-[11px] text-stone-500 italic pt-1">
-                    Notes: {selectedOrder.notes}
-                  </p>
-                )}
+                <div className="pt-2 border-t border-stone-200 space-y-1.5">
+                  <label className="text-[10px] uppercase font-semibold text-stone-500 block">
+                    Order / Delivery Notes (Internal)
+                  </label>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={orderNoteDraft}
+                      onChange={(e) => setOrderNoteDraft(e.target.value)}
+                      placeholder="Add tracking note, return status, or client request..."
+                      className="flex-1 bg-white border border-stone-300 rounded px-2 py-1 text-[11px] text-black focus:outline-none focus:border-black"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingNote}
+                      onClick={async () => {
+                        setSavingNote(true);
+                        try {
+                          const updated = { ...selectedOrder, notes: orderNoteDraft };
+                          await dbService.saveOrder(updated);
+                          setOrders((prev) => prev.map((o) => (o.id === selectedOrder.id ? updated : o)));
+                          setSelectedOrder(updated);
+                        } finally {
+                          setSavingNote(false);
+                        }
+                      }}
+                      className="px-2.5 py-1 bg-black text-white rounded text-[10px] uppercase font-semibold hover:bg-neutral-800 disabled:opacity-50"
+                    >
+                      {savingNote ? '...' : 'Save'}
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
 

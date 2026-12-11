@@ -48,7 +48,7 @@ export const Footer: React.FC = () => {
               <Logo variant="dark" size="lg" />
             </Link>
             <p className="text-sm text-neutral-600 font-light leading-relaxed max-w-sm">
-              Discover your signature scent. We curate exquisite Eau de Parfum, pure artisanal attars, and aged oud compositions designed to leave a lasting impression of refined distinction.
+              {settings.footer_description || settings.description || 'Discover your signature scent. We curate exquisite Eau de Parfum, pure artisanal attars, and aged oud compositions designed to leave a lasting impression of refined distinction.'}
             </p>
             <div className="flex items-center space-x-3 pt-2">
               <a
@@ -173,7 +173,7 @@ export const Footer: React.FC = () => {
             <h3 className="text-xs uppercase tracking-[0.2em] font-semibold text-black">Business Details</h3>
             <div className="space-y-2.5 text-xs text-neutral-600 font-light leading-relaxed">
               <div>
-                <span className="font-semibold text-black block">Aleez Perfumes</span>
+                <span className="font-semibold text-black block">{settings.brand_name || 'Aleez Perfumes'}</span>
               </div>
 
               <div className="pt-1 border-t border-neutral-200">
@@ -191,16 +191,16 @@ export const Footer: React.FC = () => {
               <div>
                 <span className="block text-[11px] uppercase tracking-wider text-neutral-700 font-semibold">Support & Grievance</span>
                 <a
-                  href={`mailto:${settings.email}`}
+                  href={`mailto:${settings.grievance_email || settings.email}`}
                   className="text-black hover:text-neutral-600 transition-colors text-xs break-all font-medium"
                 >
-                  {settings.email}
+                  {settings.grievance_email || settings.email}
                 </a>
               </div>
 
               <div>
                 <span className="block text-[11px] uppercase tracking-wider text-neutral-700 font-semibold">Operating Hours</span>
-                <span className="text-[11px] text-neutral-600">Open 24 Hours • 24/7 Online Store</span>
+                <span className="text-[11px] text-neutral-600">{settings.operating_hours || 'Open 24 Hours • 24/7 Online Store'}</span>
               </div>
 
               <div className="pt-1">
@@ -214,7 +214,7 @@ export const Footer: React.FC = () => {
 
         {/* Bottom Disclaimer & Copyright */}
         <div className="pt-8 border-t border-neutral-200 flex flex-col sm:flex-row items-center justify-between text-xs text-neutral-500 space-y-3 sm:space-y-0">
-          <p>© 2026 Aleez Perfumes. All rights reserved.</p>
+          <p>{settings.footer_copyright || `© 2026 ${settings.brand_name || 'Aleez Perfumes'}. All rights reserved.`}</p>
           <p className="text-[11px] text-neutral-500 text-center sm:text-right">
             Online luxury fragrance atelier. All prices inclusive of taxes. Prepaid online checkout secured with 256-bit Razorpay encryption.
           </p>

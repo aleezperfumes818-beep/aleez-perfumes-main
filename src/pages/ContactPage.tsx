@@ -141,13 +141,13 @@ export const ContactPage: React.FC = () => {
               <h3 className="font-serif text-lg text-black font-medium">Registered Business Information</h3>
             </div>
             <div className="text-xs text-neutral-700 space-y-1.5 font-light leading-relaxed">
-              <p><strong>Legal Entity:</strong> Aleez Perfumes</p>
-              <p><strong>Trade Brand:</strong> Aleez Perfumes</p>
+              <p><strong>Legal Entity:</strong> {settings.legal_entity_name || settings.brand_name || 'Aleez Perfumes'}</p>
+              <p><strong>Trade Brand:</strong> {settings.brand_name || 'Aleez Perfumes'}</p>
               <p className="flex items-center space-x-1.5 pt-1">
                 <Clock className="w-3.5 h-3.5 text-black" aria-hidden="true" />
-                <span><strong>Concierge Hours:</strong> Open 24 Hours • 24/7 Online Support</span>
+                <span><strong>Concierge Hours:</strong> {settings.operating_hours || 'Open 24 Hours • 24/7 Online Support'}</span>
               </p>
-              <p><strong>Grievance Officer:</strong> Concierge Desk (contact@aleezperfumes.com)</p>
+              <p><strong>Grievance Officer:</strong> Concierge Desk ({settings.grievance_email || settings.email || 'aleez.perfumes818@gmail.com'})</p>
             </div>
           </div>
         </div>

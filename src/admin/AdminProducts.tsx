@@ -32,6 +32,7 @@ export const AdminProducts: React.FC = () => {
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [modalTab, setModalTab] = useState<'basics' | 'pricing' | 'notes'>('basics');
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [broadcastingId, setBroadcastingId] = useState<string | null>(null);
@@ -162,6 +163,7 @@ export const AdminProducts: React.FC = () => {
     });
     setFormImages([]);
     setFormErrors({});
+    setModalTab('basics');
     setIsModalOpen(true);
   };
 
@@ -224,6 +226,7 @@ export const AdminProducts: React.FC = () => {
     });
     setFormImages(product.images || []);
     setFormErrors({});
+    setModalTab('basics');
     setIsModalOpen(true);
   };
 
@@ -363,6 +366,11 @@ export const AdminProducts: React.FC = () => {
     setFormErrors(errors);
     const isValid = Object.keys(errors).length === 0;
     if (!isValid) {
+      if (errors.name || errors.description) {
+        setModalTab('basics');
+      } else if (errors.price || errors.stock_quantity) {
+        setModalTab('pricing');
+      }
       const firstError = Object.values(errors)[0];
       showNotification('error', firstError);
     }
@@ -531,6 +539,19 @@ export const AdminProducts: React.FC = () => {
       await loadData();
       showNotification('success', `Updated ${product.name} ${field.replace('is_', '')}.`);
     } catch (err: any) {
+      showNotification('error', err.message);
+    }
+  };
+
+  const handleQuickStockChange = async (product: Product, delta: number) => {
+    const nextQty = Math.max(0, (Number(product.stock_quantity) || 0) + delta);
+    try {
+      const updated = { ...product, stock_quantity: nextQty };
+      setProducts((prev) => prev.map((p) => (p.id === product.id ? updated : p)));
+      await dbService.saveProduct(updated);
+      showNotification('success', `${product.name} stock updated to ${nextQty}.`);
+    } catch (err: any) {
+      await loadData();
       showNotification('error', err.message);
     }
   };
@@ -718,22 +739,45 @@ export const AdminProducts: React.FC = () => {
                           {formatPrice(p.sale_price || p.price)}
                         </span>
                         {p.sale_price && (
-                          <span className="font-mono text-[10px] text-stone-400 line-through">
+                          <span className="font-mono text-[10px] text-stone-400 line-through block">
                             {formatPrice(p.price)}
                           </span>
                         )}
+                        <span className="inline-block mt-0.5 text-[9px] uppercase font-mono bg-stone-100 text-stone-600 px-1.5 py-0.5 rounded border border-stone-200">
+                          {p.size_options && p.size_options.length > 0
+                            ? p.size_options.map((o) => o.size.toUpperCase()).join(' • ')
+                            : p.size_selector_type === 'single'
+                            ? (p.volume_label || `${p.volume_ml}ML`).toUpperCase()
+                            : '50ML • 100ML'}
+                        </span>
                       </td>
 
                       <td className="py-3 px-4">
-                        <span
-                          className={`font-mono font-medium px-2 py-0.5 rounded text-[11px] ${
-                            p.stock_quantity <= 5
-                              ? 'bg-red-50 text-red-600 border border-red-200'
-                              : 'text-stone-700'
-                          }`}
-                        >
-                          {p.stock_quantity}
-                        </span>
+                        <div className="inline-flex items-center border border-stone-200 rounded bg-white">
+                          <button
+                            type="button"
+                            onClick={() => handleQuickStockChange(p, -1)}
+                            className="px-1.5 py-0.5 text-stone-500 hover:text-black hover:bg-stone-100 font-bold"
+                            title="Decrease stock by 1"
+                          >
+                            -
+                          </button>
+                          <span
+                            className={`font-mono font-medium px-2 py-0.5 text-[11px] ${
+                              p.stock_quantity <= 5 ? 'text-red-600 font-bold' : 'text-stone-700'
+                            }`}
+                          >
+                            {p.stock_quantity}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleQuickStockChange(p, 1)}
+                            className="px-1.5 py-0.5 text-stone-500 hover:text-black hover:bg-stone-100 font-bold"
+                            title="Increase stock by 1"
+                          >
+                            +
+                          </button>
+                        </div>
                       </td>
 
                       {/* Active Toggle */}
@@ -836,112 +880,240 @@ export const AdminProducts: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleSaveProduct} className="space-y-6">
-              {/* Product Name & Slug */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
-                    Fragrance Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.name}
-                    onChange={handleNameChange}
-                    placeholder="e.g. Royal Amber Royale"
-                    className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none"
-                  />
-                  {formErrors.name && (
-                    <p className="text-xs text-red-500 mt-1">{formErrors.name}</p>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
-                    URL Slug * (SEO-friendly)
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.slug}
-                    onChange={(e) => setFormData({ ...formData, slug: e.target.value })}
-                    placeholder="royal-amber-royale"
-                    className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none font-mono"
-                  />
-                  {formErrors.slug && (
-                    <p className="text-xs text-red-500 mt-1">{formErrors.slug}</p>
-                  )}
-                </div>
-              </div>
-
-              {/* Inspired By Field */}
-              <div className="bg-[#FAF7F2] p-3.5 rounded-lg border border-[#E8DFD0]">
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs uppercase tracking-wider text-[#7A5B10] font-semibold">
-                    Inspired By / Designer Impression (Optional)
-                  </label>
-                  <span className="text-[10px] text-[#A08040] bg-[#F3ECE0] px-2 py-0.5 rounded-full font-medium">
-                    Displayed on product badges &amp; search
-                  </span>
-                </div>
-                <input
-                  type="text"
-                  value={formData.inspired_by}
-                  onChange={(e) => setFormData({ ...formData, inspired_by: e.target.value })}
-                  placeholder="e.g. Creed Aventus, Baccarat Rouge 540, Tom Ford Tuscan Leather"
-                  className="w-full bg-white border border-[#E0D7C6] focus:border-[#B8860B] rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none transition-colors"
-                />
-                <p className="text-[11px] text-stone-500 mt-1">
-                  Enter the designer inspiration (e.g. <em>Creed Aventus</em> or <em>Baccarat Rouge 540</em>). Shoplisters will see an &quot;Inspired by&quot; luxury badge on the card and detail page, and can search for this name in the shop catalog.
-                </p>
-              </div>
-
-              {/* Category, SKU, Volume */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
-                    Category *
-                  </label>
-                  <select
-                    value={formData.category_id}
-                    onChange={(e) => setFormData({ ...formData, category_id: e.target.value })}
-                    className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none"
+            <form onSubmit={handleSaveProduct} className="space-y-5">
+              {/* Step Tabs inside Product Modal */}
+              <div className="flex border-b border-neutral-200 overflow-x-auto space-x-1">
+                {[
+                  { id: 'basics', label: '1. Name, Photos & Category' },
+                  { id: 'pricing', label: '2. Sizes, Prices & Stock' },
+                  { id: 'notes', label: '3. Scent Notes & Details' },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setModalTab(tab.id as any)}
+                    className={`px-4 py-2.5 text-xs uppercase tracking-wider font-semibold whitespace-nowrap border-b-2 transition-colors ${
+                      modalTab === tab.id
+                        ? 'border-black text-black bg-neutral-50'
+                        : 'border-transparent text-neutral-500 hover:text-black'
+                    }`}
                   >
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* TAB 1: BASICS & PHOTOS */}
+              <div className={modalTab === 'basics' ? 'space-y-5' : 'hidden'}>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
+                      Product Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={formData.name}
+                      onChange={handleNameChange}
+                      placeholder="e.g. Royal Amber Royale or Cocoman Body Cream"
+                      className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none"
+                    />
+                    {formErrors.name && (
+                      <p className="text-xs text-red-500 mt-1">{formErrors.name}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
+                      Category / Collection *
+                    </label>
+                    <select
+                      value={formData.category_id}
+                      onChange={(e) => setFormData({ ...formData, category_id: e.target.value })}
+                      className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none"
+                    >
+                      {categories.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
-                    SKU Code
-                  </label>
+                {/* Inspired By Field */}
+                <div className="bg-[#FAF7F2] p-3.5 rounded-lg border border-[#E8DFD0]">
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs uppercase tracking-wider text-[#7A5B10] font-semibold">
+                      Inspired By Tag (Optional)
+                    </label>
+                    <span className="text-[10px] text-[#A08040] bg-[#F3ECE0] px-2 py-0.5 rounded-full font-medium">
+                      Shown as badge on product page
+                    </span>
+                  </div>
                   <input
                     type="text"
-                    value={formData.sku}
-                    onChange={(e) => setFormData({ ...formData, sku: e.target.value })}
-                    placeholder="ALZ-RAR-050"
-                    className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none font-mono"
+                    value={formData.inspired_by}
+                    onChange={(e) => setFormData({ ...formData, inspired_by: e.target.value })}
+                    placeholder="e.g. Creed Aventus, Baccarat Rouge 540, or Aleez Signature"
+                    className="w-full bg-white border border-[#E0D7C6] focus:border-[#B8860B] rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none transition-colors"
                   />
                 </div>
 
+                {/* Description */}
                 <div>
                   <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
-                    Volume (ML)
+                    Product Description *
                   </label>
-                  <input
-                    type="number"
-                    value={formData.volume_ml}
-                    onChange={(e) => setFormData({ ...formData, volume_ml: Number(e.target.value) })}
-                    className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none font-mono"
+                  <textarea
+                    required
+                    rows={3}
+                    value={formData.description}
+                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                    placeholder="Describe the scent, feel, or key highlights for customers..."
+                    className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none"
                   />
+                  {formErrors.description && (
+                    <p className="text-xs text-red-500 mt-1">{formErrors.description}</p>
+                  )}
+                </div>
+
+                {/* Product Images Uploader */}
+                <div className="p-4 bg-stone-50 rounded-lg border border-luxury-border space-y-4">
+                  <div className="flex justify-between items-center">
+                    <span className="text-xs uppercase tracking-wider text-black font-semibold">
+                      Product Photos ({formImages.length})
+                    </span>
+                    <label className="cursor-pointer px-3 py-1.5 bg-black text-white hover:bg-neutral-800 rounded text-xs uppercase tracking-wider font-semibold transition-colors flex items-center space-x-1.5">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Upload Photos</span>
+                      <input
+                        type="file"
+                        multiple
+                        accept="image/*"
+                        onChange={handleImageUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+
+                  {uploadingImage && (
+                    <div className="flex items-center space-x-2 text-xs text-black">
+                      <div className="w-3 h-3 border-2 border-black border-t-transparent rounded-full animate-spin" />
+                      <span>Uploading image files...</span>
+                    </div>
+                  )}
+
+                  {formErrors.images && (
+                    <p className="text-xs text-red-500">{formErrors.images}</p>
+                  )}
+
+                  {formImages.length > 0 && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                      {formImages.map((img, idx) => (
+                        <div
+                          key={img.id || idx}
+                          className={`relative aspect-square rounded-lg overflow-hidden border-2 bg-stone-100 group ${
+                            img.is_primary ? 'border-black' : 'border-luxury-border'
+                          }`}
+                        >
+                          <img src={img.image_url} alt="" className="w-full h-full object-cover" />
+                          {img.is_primary && (
+                            <span className="absolute top-1 left-1 bg-black text-white text-[9px] uppercase font-bold px-1.5 py-0.5 rounded shadow">
+                              Main Photo
+                            </span>
+                          )}
+                          <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-between p-2">
+                            <div className="flex justify-end">
+                              <button
+                                type="button"
+                                onClick={() => removeImage(idx)}
+                                className="p-1 bg-red-600 text-white rounded hover:bg-red-700"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                            <div className="flex justify-between items-center">
+                              <div className="space-x-1">
+                                {idx > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => moveImage(idx, 'up')}
+                                    className="p-1 bg-black/80 text-white rounded"
+                                  >
+                                    <ArrowUp className="w-3 h-3" />
+                                  </button>
+                                )}
+                                {idx < formImages.length - 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => moveImage(idx, 'down')}
+                                    className="p-1 bg-black/80 text-white rounded"
+                                  >
+                                    <ArrowDown className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+                              {!img.is_primary && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPrimaryImage(idx)}
+                                  className="text-[10px] uppercase font-semibold text-white hover:underline"
+                                >
+                                  Set Main
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Visibility Toggles */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 p-3.5 bg-neutral-50 rounded border border-neutral-200">
+                  <label className="flex items-center space-x-2 text-xs text-stone-700 cursor-pointer font-medium">
+                    <input
+                      type="checkbox"
+                      checked={formData.is_active}
+                      onChange={(e) => setFormData({ ...formData, is_active: e.target.checked })}
+                      className="accent-black w-4 h-4"
+                    />
+                    <span>Show in Store</span>
+                  </label>
+                  <label className="flex items-center space-x-2 text-xs text-stone-700 cursor-pointer font-medium">
+                    <input
+                      type="checkbox"
+                      checked={formData.is_bestseller}
+                      onChange={(e) => setFormData({ ...formData, is_bestseller: e.target.checked })}
+                      className="accent-black w-4 h-4"
+                    />
+                    <span>Bestseller</span>
+                  </label>
+                  <label className="flex items-center space-x-2 text-xs text-stone-700 cursor-pointer font-medium">
+                    <input
+                      type="checkbox"
+                      checked={formData.is_new_arrival}
+                      onChange={(e) => setFormData({ ...formData, is_new_arrival: e.target.checked })}
+                      className="accent-black w-4 h-4"
+                    />
+                    <span>New Arrival</span>
+                  </label>
+                  <label className="flex items-center space-x-2 text-xs text-stone-700 cursor-pointer font-medium">
+                    <input
+                      type="checkbox"
+                      checked={formData.is_featured}
+                      onChange={(e) => setFormData({ ...formData, is_featured: e.target.checked })}
+                      className="accent-black w-4 h-4"
+                    />
+                    <span>Featured Home</span>
+                  </label>
                 </div>
               </div>
 
-              {/* Product Size Format & Tiered Pricing */}
+              {/* TAB 2: SIZES, PRICES & STOCK */}
+              <div className={modalTab === 'pricing' ? 'space-y-4' : 'hidden'}>
               <div className="bg-neutral-50 rounded-lg border border-neutral-300 p-4 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-neutral-200 pb-3">
                   <div>
@@ -949,7 +1121,7 @@ export const AdminProducts: React.FC = () => {
                       Product Sizes &amp; Pricing Configuration
                     </h4>
                     <p className="text-[11px] text-neutral-500 font-light">
-                      Configure standard flacons (50ml &amp; 100ml), a single fixed size (e.g. 200ml Body Cream / Candle), or custom sizes
+                      Choose Dual Bottle (50ml &amp; 100ml), a Single Size (e.g. 200ml Body Cream), or Custom Sizes
                     </p>
                   </div>
                   {/* Mode switcher tabs */}
@@ -1311,201 +1483,147 @@ export const AdminProducts: React.FC = () => {
                   )}
                 </div>
               </div>
-
-              {/* Fragrance Classification */}
-              <div className="p-4 bg-stone-50 rounded-lg border border-luxury-border space-y-4">
-                <span className="text-xs uppercase tracking-wider text-luxury-gold font-medium block">
-                  Fragrance Classification
-                </span>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
-                      Fragrance Family
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.fragrance_family}
-                      onChange={(e) => setFormData({ ...formData, fragrance_family: e.target.value })}
-                      placeholder="e.g. Oriental Amber Woody, Floral Fresh"
-                      className="w-full bg-white border border-luxury-border rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
-                      Gender / Persona Classification
-                    </label>
-                    <select
-                      value={formData.gender}
-                      onChange={(e) => setFormData({ ...formData, gender: e.target.value })}
-                      className="w-full bg-white border border-luxury-border rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none"
-                    >
-                      <option value="Unisex">Unisex (Universally Alluring)</option>
-                      <option value="Pour Homme">Pour Homme (Masculine Woods & Smoke)</option>
-                      <option value="Pour Femme">Pour Femme (Feminine Florals & Amber)</option>
-                    </select>
-                  </div>
-                </div>
               </div>
 
-              {/* Description */}
-              <div>
-                <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
-                  Product Description *
-                </label>
-                <textarea
-                  required
-                  rows={3}
-                  value={formData.description}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  placeholder="Detailed narrative describing the fragrance profile, sillage, and character..."
-                  className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none"
-                />
-                {formErrors.description && (
-                  <p className="text-xs text-red-500 mt-1">{formErrors.description}</p>
-                )}
-              </div>
-
-              {/* Product Images Uploader */}
-              <div className="p-4 bg-stone-50 rounded-lg border border-luxury-border space-y-4">
-                <div className="flex justify-between items-center">
-                  <span className="text-xs uppercase tracking-wider text-luxury-gold font-medium">
-                    Product Imagery ({formImages.length})
+              {/* TAB 3: SCENT NOTES & DETAILS */}
+              <div className={modalTab === 'notes' ? 'space-y-4' : 'hidden'}>
+                <div className="p-4 bg-stone-50 rounded-lg border border-luxury-border space-y-4">
+                  <span className="text-xs uppercase tracking-wider text-black font-semibold block">
+                    Scent Notes Breakdown (Optional)
                   </span>
-                  <label className="cursor-pointer px-3 py-1.5 bg-luxury-gold/10 text-luxury-gold border border-luxury-gold/30 hover:bg-luxury-gold hover:text-white rounded text-xs uppercase tracking-wider font-semibold transition-colors flex items-center space-x-1.5">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>Upload Images</span>
-                    <input
-                      type="file"
-                      multiple
-                      accept="image/*"
-                      onChange={handleImageUpload}
-                      className="hidden"
-                    />
-                  </label>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-[11px] uppercase tracking-wider text-stone-600 mb-1 font-medium">
+                        Top Notes
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.top_notes}
+                        onChange={(e) => setFormData({ ...formData, top_notes: e.target.value })}
+                        placeholder="e.g. Bergamot, Saffron"
+                        className="w-full bg-white border border-luxury-border rounded px-3 py-2 text-xs text-black focus:outline-none focus:border-black"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] uppercase tracking-wider text-stone-600 mb-1 font-medium">
+                        Heart Notes
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.heart_notes}
+                        onChange={(e) => setFormData({ ...formData, heart_notes: e.target.value })}
+                        placeholder="e.g. Damask Rose, Jasmine"
+                        className="w-full bg-white border border-luxury-border rounded px-3 py-2 text-xs text-black focus:outline-none focus:border-black"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] uppercase tracking-wider text-stone-600 mb-1 font-medium">
+                        Base Notes
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.base_notes}
+                        onChange={(e) => setFormData({ ...formData, base_notes: e.target.value })}
+                        placeholder="e.g. Oud, Sandalwood, Musk"
+                        className="w-full bg-white border border-luxury-border rounded px-3 py-2 text-xs text-black focus:outline-none focus:border-black"
+                      />
+                    </div>
+                  </div>
                 </div>
 
-                {uploadingImage && (
-                  <div className="flex items-center space-x-2 text-xs text-luxury-gold">
-                    <div className="w-3 h-3 border-2 border-luxury-gold border-t-transparent rounded-full animate-spin" />
-                    <span>Processing & uploading image files...</span>
-                  </div>
-                )}
+                {/* Fragrance Classification & Performance */}
+                <div className="p-4 bg-stone-50 rounded-lg border border-luxury-border space-y-4">
+                  <span className="text-xs uppercase tracking-wider text-black font-semibold block">
+                    Classification &amp; Store Details
+                  </span>
 
-                {formErrors.images && (
-                  <p className="text-xs text-red-500">{formErrors.images}</p>
-                )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
+                        Fragrance Family
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.fragrance_family}
+                        onChange={(e) => setFormData({ ...formData, fragrance_family: e.target.value })}
+                        placeholder="e.g. Oriental Amber Woody, Floral Fresh"
+                        className="w-full bg-white border border-luxury-border rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none"
+                      />
+                    </div>
 
-                {/* Previews and reordering */}
-                {formImages.length > 0 && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                    {formImages.map((img, idx) => (
-                      <div
-                        key={img.id || idx}
-                        className={`relative aspect-square rounded-lg overflow-hidden border-2 bg-stone-100 group ${
-                          img.is_primary ? 'border-luxury-gold' : 'border-luxury-border'
-                        }`}
+                    <div>
+                      <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
+                        Gender / Target
+                      </label>
+                      <select
+                        value={formData.gender}
+                        onChange={(e) => setFormData({ ...formData, gender: e.target.value })}
+                        className="w-full bg-white border border-luxury-border rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none"
                       >
-                        <img src={img.image_url} alt="" className="w-full h-full object-cover" />
+                        <option value="Unisex">Unisex (Universally Alluring)</option>
+                        <option value="Pour Homme">Pour Homme (Masculine Woods &amp; Smoke)</option>
+                        <option value="Pour Femme">Pour Femme (Feminine Florals &amp; Amber)</option>
+                      </select>
+                    </div>
 
-                        {img.is_primary && (
-                          <span className="absolute top-1 left-1 bg-luxury-gold text-white text-[9px] uppercase font-bold px-1.5 py-0.5 rounded shadow">
-                            Primary
-                          </span>
-                        )}
+                    <div>
+                      <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
+                        Longevity Estimate
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.longevity_hours}
+                        onChange={(e) => setFormData({ ...formData, longevity_hours: e.target.value })}
+                        placeholder="e.g. 12-16 Hours"
+                        className="w-full bg-white border border-luxury-border rounded px-3 py-2 text-xs text-black focus:outline-none"
+                      />
+                    </div>
 
-                        <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-between p-2">
-                          <div className="flex justify-end">
-                            <button
-                              type="button"
-                              onClick={() => removeImage(idx)}
-                              className="p-1 bg-red-600 text-white rounded hover:bg-red-700"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
+                    <div>
+                      <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
+                        Projection / Sillage
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.projection_level}
+                        onChange={(e) => setFormData({ ...formData, projection_level: e.target.value })}
+                        placeholder="e.g. Radiant (1-2m)"
+                        className="w-full bg-white border border-luxury-border rounded px-3 py-2 text-xs text-black focus:outline-none"
+                      />
+                    </div>
 
-                          <div className="flex justify-between items-center">
-                            <div className="space-x-1">
-                              {idx > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => moveImage(idx, 'up')}
-                                  className="p-1 bg-black/80 text-white rounded hover:text-luxury-gold"
-                                >
-                                  <ArrowUp className="w-3 h-3" />
-                                </button>
-                              )}
-                              {idx < formImages.length - 1 && (
-                                <button
-                                  type="button"
-                                  onClick={() => moveImage(idx, 'down')}
-                                  className="p-1 bg-black/80 text-white rounded hover:text-luxury-gold"
-                                >
-                                  <ArrowDown className="w-3 h-3" />
-                                </button>
-                              )}
-                            </div>
+                    <div>
+                      <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
+                        SKU Code
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.sku}
+                        onChange={(e) => setFormData({ ...formData, sku: e.target.value })}
+                        placeholder="ALZ-RAR-050"
+                        className="w-full bg-white border border-luxury-border rounded px-3 py-2 text-xs text-black focus:outline-none font-mono"
+                      />
+                    </div>
 
-                            {!img.is_primary && (
-                              <button
-                                type="button"
-                                onClick={() => setPrimaryImage(idx)}
-                                className="text-[10px] uppercase font-semibold text-luxury-gold hover:underline"
-                              >
-                                Set Primary
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
+                    <div>
+                      <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
+                        Website URL Link Slug *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={formData.slug}
+                        onChange={(e) => setFormData({ ...formData, slug: e.target.value })}
+                        placeholder="royal-amber-royale"
+                        className="w-full bg-white border border-luxury-border rounded px-3 py-2 text-xs text-black focus:outline-none font-mono"
+                      />
+                      {formErrors.slug && (
+                        <p className="text-xs text-red-500 mt-1">{formErrors.slug}</p>
+                      )}
+                    </div>
                   </div>
-                )}
-              </div>
-
-              {/* Toggles */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2">
-                <label className="flex items-center space-x-2 text-xs text-stone-600 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formData.is_active}
-                    onChange={(e) => setFormData({ ...formData, is_active: e.target.checked })}
-                    className="accent-luxury-gold"
-                  />
-                  <span>Publish Active</span>
-                </label>
-
-                <label className="flex items-center space-x-2 text-xs text-stone-600 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formData.is_bestseller}
-                    onChange={(e) => setFormData({ ...formData, is_bestseller: e.target.checked })}
-                    className="accent-luxury-gold"
-                  />
-                  <span>Mark Bestseller</span>
-                </label>
-
-                <label className="flex items-center space-x-2 text-xs text-stone-600 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formData.is_new_arrival}
-                    onChange={(e) => setFormData({ ...formData, is_new_arrival: e.target.checked })}
-                    className="accent-luxury-gold"
-                  />
-                  <span>New Arrival</span>
-                </label>
-
-                <label className="flex items-center space-x-2 text-xs text-stone-600 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formData.is_featured}
-                    onChange={(e) => setFormData({ ...formData, is_featured: e.target.checked })}
-                    className="accent-luxury-gold"
-                  />
-                  <span>Featured Home</span>
-                </label>
+                </div>
               </div>
 
               {/* Submit Buttons */}

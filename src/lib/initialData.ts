@@ -16,6 +16,43 @@ export const initialSettings: StoreSettings = {
   shipping_fee_type: 'live_shiprocket',
   announcement_bar: "Pan-India Express Delivery • Insured Fragrance Cargo",
   is_store_open: true,
+  legal_entity_name: "Aleez Perfumes",
+  grievance_email: "aleez.perfumes818@gmail.com",
+  operating_hours: "Open 24 Hours • 24/7 Online Store",
+  footer_description: "Discover your signature scent. We curate exquisite Eau de Parfum, pure artisanal attars, and aged oud compositions designed to leave a lasting impression of refined distinction.",
+  footer_copyright: "© 2026 Aleez Perfumes. All rights reserved.",
+  return_window_days: 3,
+  return_fee: 100,
+  exchange_fee: 250,
+  exchange_days_text: "10-12 business days",
+  store_credit_months: 6,
+  shipping_dispatch_hours: "24-48 hours",
+  shipping_transit_days: "2-4 business days",
+  custom_scent_price_50ml: 2499,
+  custom_scent_price_100ml: 3499,
+  about_hero_tag: "The Craft of Aleez",
+  about_title_line1: "Crafted For Every Moment.",
+  about_title_line2: "Designed For Distinction.",
+  about_intro: "Aleez Perfumes is an online fragrance atelier created out of a deep reverence for the artistry of perfume creation. We bring together rare botanical extracts, aged woods, and modern olfactory design to deliver scents that resonate intimately with the wearer.",
+  about_banner_image: "https://images.unsplash.com/photo-1615397349754-cfa2066a298e?auto=format&fit=crop&w=1600&q=85",
+  about_quote: "\"Fragrance is the most intimate form of memory—an invisible aura that speaks before words are spoken.\"",
+  about_principles: [
+    {
+      title: "Pure Concentrations",
+      description: "Our formulations prioritize high-potency oil extracts and concentrated Eau de Parfum compositions engineered for natural projection and long-lasting sillage.",
+    },
+    {
+      title: "Artisanal Curation",
+      description: "From rare Cambodian and Assam oud distillations to non-alcoholic floral attars, each creation is curated to meet exacting standards of olfactory harmony.",
+    },
+    {
+      title: "Direct & Transparent",
+      description: "As an online-first fragrance house, we invest where it matters most: pristine ingredients, exquisite presentation, and direct customer care across India.",
+    },
+  ],
+  about_cta_tag: "Online Fragrance Atelier",
+  about_cta_title: "Experience Fine Fragrances At Your Doorstep",
+  about_cta_description: "Without the overhead of traditional retail showrooms, Aleez Perfumes delivers exceptional quality, custom presentation packaging, and express pan-India insured shipping directly to your hands.",
 };
 
 export const initialCategories: Category[] = [
@@ -458,6 +495,7 @@ export const initialHomepageContent: HomepageContent = {
     secondary_btn_link: "/create-your-fragrance",
     video_url: "/videos/aleez-signature.mp4",
     fallback_image_url: "https://images.unsplash.com/photo-1594035910387-fea47794261f?auto=format&fit=crop&w=1920&q=80",
+    trust_badges: ["100% Pure Oils", "Extrait Strength", "Express Delivery"],
   },
   spotlight: {
     enabled: true,
@@ -525,6 +563,41 @@ export const initialHomepageContent: HomepageContent = {
     subtitle: "Handcrafted interpretations inspired by the world's most prestigious perfume houses.",
     cta_text: "View All Inspirations",
   },
+  masterclass_squircles: {
+    enabled: true,
+    title: "Our True Masterclass Into Handpicked Specialties",
+    cards: [
+      { id: "sq-1", title: "Best Sellers", link: "/shop?filter=bestseller", is_ring_badge: false },
+      { id: "sq-2", title: "Perfumes", link: "/shop?category=eau-de-parfum", is_ring_badge: false },
+      { id: "sq-3", title: "Perfume Oils", link: "/shop?category=artisanal-attars", is_ring_badge: false },
+      { id: "sq-4", title: "Arrivals", link: "/shop?sort=newest", is_ring_badge: true },
+    ],
+  },
+  scented_delights: {
+    enabled: true,
+    title: "Scented Delights",
+    subtitle: "A Trio of Luxurious Fragrances",
+    cards: [
+      {
+        id: "sd-1",
+        title: "Body Creams",
+        image_url: "/images/body-creams.jpg",
+        link: "/shop?category=body-creams",
+      },
+      {
+        id: "sd-2",
+        title: "Candles",
+        image_url: "/images/candles.jpg",
+        link: "/shop?category=candles",
+      },
+      {
+        id: "sd-3",
+        title: "Bakhoor",
+        image_url: "/images/bakhoor.jpg",
+        link: "/shop?category=bakhoor",
+      },
+    ],
+  },
   bespoke_studio: {
     enabled: true,
     badge: "",
@@ -533,6 +606,15 @@ export const initialHomepageContent: HomepageContent = {
     description: "Our master perfumers formulate a signature, one-of-one custom fragrance tailored specifically to your skin chemistry and olfactory preferences.",
     button_text: "Launch Scent Studio",
     whatsapp_consult_text: "Consult on WhatsApp",
+    notes: [
+      "Rich Oud & Amber",
+      "Calabrian Bergamot & Citrus",
+      "Bulgarian Damask Rose",
+      "Madagascar Vanilla & Tonka",
+      "Smoked Leather & Tobacco",
+      "Creamy Mysore Sandalwood",
+      "Cardamom & Warm Saffron",
+    ],
   },
   pillars: [
     {
@@ -564,5 +646,6 @@ export const initialHomepageContent: HomepageContent = {
     badge: "",
     title: "Join the Aleez Parfums Circle",
     subtitle: "Receive private advance notices of our new fragrance releases, seasonal extraits, and limited-edition atelier drops.",
+    button_text: "Subscribe",
   },
 };

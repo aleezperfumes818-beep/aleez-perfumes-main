@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Edit, Trash2, Check, X, Upload, FolderTree, AlertCircle, CheckCircle } from 'lucide-react';
+import { Plus, Edit, Trash2, Check, X, Upload, FolderTree, AlertCircle, CheckCircle, ArrowUp, ArrowDown } from 'lucide-react';
 import { dbService } from '../lib/supabase';
 import { Category, Product } from '../types';
 
@@ -147,6 +147,23 @@ export const AdminCategories: React.FC = () => {
     }
   };
 
+  const handleMoveOrder = async (index: number, direction: 'up' | 'down') => {
+    const targetIdx = direction === 'up' ? index - 1 : index + 1;
+    if (targetIdx < 0 || targetIdx >= categories.length) return;
+    const current = categories[index];
+    const swap = categories[targetIdx];
+    try {
+      await Promise.all([
+        dbService.saveCategory({ ...current, display_order: swap.display_order }),
+        dbService.saveCategory({ ...swap, display_order: current.display_order }),
+      ]);
+      await loadData();
+      showNotification('success', `Updated order for "${current.name}".`);
+    } catch (err: any) {
+      showNotification('error', err.message);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {notification && (
@@ -256,7 +273,29 @@ export const AdminCategories: React.FC = () => {
                       </span>
                     </td>
 
-                    <td className="py-3 px-4 font-mono text-stone-600">{c.display_order}</td>
+                    <td className="py-3 px-4 font-mono text-stone-600">
+                      <div className="inline-flex items-center space-x-1.5">
+                        <span className="w-5 font-semibold">{c.display_order}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveOrder(categories.indexOf(c), 'up')}
+                          disabled={categories.indexOf(c) === 0}
+                          className="p-0.5 text-stone-400 hover:text-black disabled:opacity-25"
+                          title="Move Up"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveOrder(categories.indexOf(c), 'down')}
+                          disabled={categories.indexOf(c) === categories.length - 1}
+                          className="p-0.5 text-stone-400 hover:text-black disabled:opacity-25"
+                          title="Move Down"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </td>
 
                     <td className="py-3 px-4 text-center">
                       <button
@@ -331,18 +370,32 @@ export const AdminCategories: React.FC = () => {
                 />
               </div>
 
-              <div>
-                <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
-                  URL Slug *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formData.slug}
-                  onChange={(e) => setFormData({ ...formData, slug: e.target.value })}
-                  placeholder="pure-oud-collection"
-                  className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none font-mono"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
+                    Website Link Slug *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={formData.slug}
+                    onChange={(e) => setFormData({ ...formData, slug: e.target.value })}
+                    placeholder="pure-oud-collection"
+                    className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
+                    Sort Position
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={formData.display_order}
+                    onChange={(e) => setFormData({ ...formData, display_order: Number(e.target.value) || 1 })}
+                    className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none font-mono"
+                  />
+                </div>
               </div>
 
               <div>

@@ -1,8 +1,14 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { ShieldCheck, Building2, ExternalLink, CheckCircle2 } from 'lucide-react';
+import { useSettings } from '../context/SettingsContext';
 
 export const PrivacyPolicyPage: React.FC = () => {
+  const { settings } = useSettings();
+  const brandName = settings.brand_name || 'Aleez Perfumes';
+  const legalEntity = settings.legal_entity_name || brandName;
+  const contactEmail = settings.grievance_email || settings.email || 'aleez.perfumes818@gmail.com';
+  const contactPhone = settings.phone || '+91 9345526905';
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-10 text-black">
       {/* Breadcrumb Navigation */}
@@ -49,10 +55,10 @@ export const PrivacyPolicyPage: React.FC = () => {
             Under the Digital Personal Data Protection Act 2023 (DPDP Act) and applicable international standards, the legal entity acting as the Data Fiduciary is:
           </p>
           <div className="p-4 bg-white border border-neutral-200 rounded-xl text-xs text-neutral-700 space-y-1 font-light">
-            <p><strong>Legal Entity:</strong> Aleez Perfumes</p>
-            <p><strong>Trade Brand:</strong> Aleez Perfumes</p>
-            <p><strong>Official Contact Email:</strong> contact@aleezperfumes.com</p>
-            <p><strong>Customer Care & Concierge WhatsApp:</strong> +91 93455 26905</p>
+            <p><strong>Legal Entity:</strong> {legalEntity}</p>
+            <p><strong>Trade Brand:</strong> {brandName}</p>
+            <p><strong>Official Contact Email:</strong> {contactEmail}</p>
+            <p><strong>Customer Care & Concierge WhatsApp:</strong> {contactPhone}</p>
           </div>
         </section>
 
@@ -187,8 +193,8 @@ export const PrivacyPolicyPage: React.FC = () => {
           </p>
           <div className="text-xs text-neutral-700 space-y-1 font-light pt-1">
             <p><strong>Title:</strong> Data Protection & Grievance Desk</p>
-            <p><strong>Company:</strong> Aleez Perfumes & Fragrances Private Limited</p>
-            <p><strong>Email Address:</strong> <a href="mailto:contact@aleezperfumes.com" className="text-black hover:underline font-medium">contact@aleezperfumes.com</a></p>
+            <p><strong>Company:</strong> {legalEntity}</p>
+            <p><strong>Email Address:</strong> <a href={`mailto:${contactEmail}`} className="text-black hover:underline font-medium">{contactEmail}</a></p>
             <p><strong>Response Turnaround:</strong> Acknowledged within 24 hours; resolved within 15 business days.</p>
           </div>
         </section>
@@ -198,6 +204,16 @@ export const PrivacyPolicyPage: React.FC = () => {
 };
 
 export const TermsPage: React.FC = () => {
+  const { settings } = useSettings();
+  const brandName = settings.brand_name || 'Aleez Perfumes';
+  const contactEmail = settings.grievance_email || settings.email || 'aleez.perfumes818@gmail.com';
+  const contactPhone = settings.phone || '+91 9345526905';
+  const shippingLine =
+    settings.shipping_fee_type === 'free'
+      ? 'Complimentary express shipping across India is automatically applied on all orders.'
+      : settings.shipping_fee_type === 'flat'
+      ? `Standard flat shipping of ₹${settings.standard_shipping_fee || 49} applies across India (or free with an active shipping coupon code).`
+      : 'Live courier rates via Delhivery & Blue Dart are calculated transparently by delivery pincode at checkout (free shipping available via coupon code).';
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-10 text-black">
       {/* Breadcrumb Navigation */}
@@ -232,7 +248,7 @@ export const TermsPage: React.FC = () => {
             This website is owned and operated by <strong>Aleez Perfumes</strong>. Throughout the site, terms "we", "us", and "our" refer to Aleez Perfumes. By accessing our platform, creating custom fragrance formulations, or placing an order, you agree to be bound by these Terms & Conditions.
           </p>
           <div className="p-4 bg-neutral-50 border border-neutral-200 rounded-xl text-xs space-y-1">
-            <p><strong>Official Inquiries:</strong> contact@aleezperfumes.com | Phone: +91 93455 26905</p>
+            <p><strong>Official Inquiries:</strong> {contactEmail} | Phone: {contactPhone}</p>
           </div>
         </section>
 
@@ -244,13 +260,13 @@ export const TermsPage: React.FC = () => {
           </p>
           <ul className="list-disc list-inside space-y-1.5 text-xs text-neutral-600 pl-2">
             <li>
-              <strong>All-Inclusive Prices:</strong> All prices listed on Aleez Perfumes are displayed in Indian Rupees (₹ INR) and are strictly inclusive of all applicable taxes.
+              <strong>All-Inclusive Prices:</strong> All prices listed on {brandName} are displayed in Indian Rupees (₹ INR) and are strictly inclusive of all applicable taxes.
             </li>
             <li>
               <strong>Zero Surprise Fees:</strong> There are no hidden handling fees, packaging surcharges, or arbitrary payment gateway convenience fees added during checkout.
             </li>
             <li>
-              <strong>Express Shipping:</strong> Complimentary express shipping across India is automatically applied on all orders.
+              <strong>Express Shipping:</strong> {shippingLine}
             </li>
           </ul>
         </section>

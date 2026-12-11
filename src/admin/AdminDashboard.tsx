@@ -12,6 +12,8 @@ import {
   FolderTree,
   Settings,
   Sparkles,
+  FileText,
+  Tag,
 } from 'lucide-react';
 import { dbService } from '../lib/supabase';
 import { Product, Order, Category } from '../types';
@@ -95,72 +97,90 @@ export const AdminDashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* Quick Navigation Tiles for Store Owner */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
-        <Link
-          to="/admin/homepage"
-          className="p-4 rounded-sm bg-white border border-neutral-200 hover:border-black transition-all flex items-center space-x-3 group shadow-sm col-span-2 sm:col-span-1"
-        >
-          <div className="w-10 h-10 rounded-sm bg-black text-white flex items-center justify-center font-bold flex-shrink-0">
-            <Sparkles className="w-5 h-5" />
-          </div>
-          <div>
-            <h4 className="text-sm font-semibold text-black group-hover:text-neutral-600">Homepage</h4>
-            <p className="text-[11px] text-neutral-500">Edit hero & sections</p>
-          </div>
-        </Link>
+      {/* Quick Edit Center for Store Owner */}
+      <div className="space-y-3">
+        <span className="text-[11px] uppercase tracking-widest text-neutral-500 font-semibold block">
+          Quick Edit Center — Tap any card to edit your website
+        </span>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <Link
+            to="/admin/homepage"
+            className="p-4 rounded-xl bg-white border border-neutral-200 hover:border-black transition-all flex flex-col space-y-2.5 group shadow-sm"
+          >
+            <div className="w-9 h-9 rounded-lg bg-black text-white flex items-center justify-center flex-shrink-0">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div>
+              <h4 className="text-xs font-semibold text-black group-hover:underline">Homepage</h4>
+              <p className="text-[11px] text-neutral-500 font-light mt-0.5">Hero, Spotlight &amp; Banners</p>
+            </div>
+          </Link>
 
-        <Link
-          to="/admin/products?action=new"
-          className="p-4 rounded-xl bg-white border border-luxury-border hover:border-luxury-gold/50 transition-all flex items-center space-x-3 group shadow-sm"
-        >
-          <div className="w-10 h-10 rounded-lg bg-stone-50 border border-luxury-border flex items-center justify-center text-luxury-gold flex-shrink-0 font-bold">
-            <Plus className="w-5 h-5" />
-          </div>
-          <div>
-            <h4 className="text-sm font-semibold text-luxury-dark group-hover:text-luxury-gold">Add Product</h4>
-            <p className="text-[11px] text-stone-500">Publish new scent</p>
-          </div>
-        </Link>
+          <Link
+            to="/admin/products"
+            className="p-4 rounded-xl bg-white border border-neutral-200 hover:border-black transition-all flex flex-col space-y-2.5 group shadow-sm"
+          >
+            <div className="w-9 h-9 rounded-lg bg-stone-100 border border-neutral-200 flex items-center justify-center text-black flex-shrink-0">
+              <Package className="w-4 h-4" />
+            </div>
+            <div>
+              <h4 className="text-xs font-semibold text-black group-hover:underline">Products &amp; Prices</h4>
+              <p className="text-[11px] text-neutral-500 font-light mt-0.5">{products.length} items &amp; sizes</p>
+            </div>
+          </Link>
 
-        <Link
-          to="/admin/products"
-          className="p-4 rounded-xl bg-white border border-luxury-border hover:border-luxury-gold/50 transition-all flex items-center space-x-3 group shadow-sm"
-        >
-          <div className="w-10 h-10 rounded-lg bg-stone-50 border border-luxury-border flex items-center justify-center text-luxury-gold flex-shrink-0">
-            <Package className="w-5 h-5" />
-          </div>
-          <div>
-            <h4 className="text-sm font-semibold text-luxury-dark group-hover:text-luxury-gold">Manage Products</h4>
-            <p className="text-[11px] text-stone-500">{products.length} in catalog</p>
-          </div>
-        </Link>
+          <Link
+            to="/admin/categories"
+            className="p-4 rounded-xl bg-white border border-neutral-200 hover:border-black transition-all flex flex-col space-y-2.5 group shadow-sm"
+          >
+            <div className="w-9 h-9 rounded-lg bg-stone-100 border border-neutral-200 flex items-center justify-center text-black flex-shrink-0">
+              <FolderTree className="w-4 h-4" />
+            </div>
+            <div>
+              <h4 className="text-xs font-semibold text-black group-hover:underline">Categories</h4>
+              <p className="text-[11px] text-neutral-500 font-light mt-0.5">{categories.length} collections</p>
+            </div>
+          </Link>
 
-        <Link
-          to="/admin/categories"
-          className="p-4 rounded-xl bg-white border border-luxury-border hover:border-luxury-gold/50 transition-all flex items-center space-x-3 group shadow-sm"
-        >
-          <div className="w-10 h-10 rounded-lg bg-stone-50 border border-luxury-border flex items-center justify-center text-luxury-gold flex-shrink-0">
-            <FolderTree className="w-5 h-5" />
-          </div>
-          <div>
-            <h4 className="text-sm font-semibold text-luxury-dark group-hover:text-luxury-gold">Categories</h4>
-            <p className="text-[11px] text-stone-500">{categories.length} fragrance groups</p>
-          </div>
-        </Link>
+          <Link
+            to="/admin/orders"
+            className="p-4 rounded-xl bg-white border border-neutral-200 hover:border-black transition-all flex flex-col space-y-2.5 group shadow-sm"
+          >
+            <div className="w-9 h-9 rounded-lg bg-stone-100 border border-neutral-200 flex items-center justify-center text-black flex-shrink-0">
+              <ShoppingBag className="w-4 h-4" />
+            </div>
+            <div>
+              <h4 className="text-xs font-semibold text-black group-hover:underline">Orders &amp; Shipping</h4>
+              <p className="text-[11px] text-neutral-500 font-light mt-0.5">{orders.length} total orders</p>
+            </div>
+          </Link>
 
-        <Link
-          to="/admin/orders"
-          className="p-4 rounded-xl bg-white border border-luxury-border hover:border-luxury-gold/50 transition-all flex items-center space-x-3 group shadow-sm"
-        >
-          <div className="w-10 h-10 rounded-lg bg-stone-50 border border-luxury-border flex items-center justify-center text-luxury-gold flex-shrink-0">
-            <ShoppingBag className="w-5 h-5" />
-          </div>
-          <div>
-            <h4 className="text-sm font-semibold text-luxury-dark group-hover:text-luxury-gold">Orders</h4>
-            <p className="text-[11px] text-stone-500">{orders.length} total orders</p>
-          </div>
-        </Link>
+          <Link
+            to="/admin/coupons"
+            className="p-4 rounded-xl bg-white border border-neutral-200 hover:border-black transition-all flex flex-col space-y-2.5 group shadow-sm"
+          >
+            <div className="w-9 h-9 rounded-lg bg-stone-100 border border-neutral-200 flex items-center justify-center text-black flex-shrink-0">
+              <Tag className="w-4 h-4" />
+            </div>
+            <div>
+              <h4 className="text-xs font-semibold text-black group-hover:underline">Coupons &amp; Credits</h4>
+              <p className="text-[11px] text-neutral-500 font-light mt-0.5">Promos &amp; return credits</p>
+            </div>
+          </Link>
+
+          <Link
+            to="/admin/pages"
+            className="p-4 rounded-xl bg-white border border-neutral-200 hover:border-black transition-all flex flex-col space-y-2.5 group shadow-sm"
+          >
+            <div className="w-9 h-9 rounded-lg bg-stone-100 border border-neutral-200 flex items-center justify-center text-black flex-shrink-0">
+              <FileText className="w-4 h-4" />
+            </div>
+            <div>
+              <h4 className="text-xs font-semibold text-black group-hover:underline">Pages &amp; Policies</h4>
+              <p className="text-[11px] text-neutral-500 font-light mt-0.5">About Us, Fees &amp; Studio</p>
+            </div>
+          </Link>
+        </div>
       </div>
 
       {/* Key Metric KPI Cards */}
@@ -234,7 +254,7 @@ export const AdminDashboard: React.FC = () => {
           <span className="font-mono text-xl sm:text-2xl font-bold text-red-600 block">
             {lowStockProducts.length}
           </span>
-          <span className="text-[10px] text-stone-400">Stock ≤ 5 bottles</span>
+          <span className="text-[10px] text-stone-400">Stock ≤ 5 units</span>
         </div>
       </div>
 

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Tag,
   Plus,
@@ -23,10 +24,12 @@ import {
   Phone,
   ArrowRight,
   ShieldAlert,
+  ExternalLink,
 } from 'lucide-react';
 import { Coupon } from '../types';
 import {
   getCoupons,
+  fetchAdminCoupons,
   saveCoupon,
   deleteCoupon,
   toggleCouponStatus,
@@ -36,7 +39,10 @@ import {
 import { useSettings } from '../context/SettingsContext';
 
 export const AdminCoupons: React.FC = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
   const { formatPrice, settings } = useSettings();
+  const defaultReturnFee = settings.return_fee ?? 100;
+  const creditMonths = settings.store_credit_months ?? 6;
   const [coupons, setCoupons] = useState<Coupon[]>([]);
   const [filterTab, setFilterTab] = useState<'all' | 'public' | 'private'>('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -90,13 +96,36 @@ export const AdminCoupons: React.FC = () => {
     code: generateStoreCreditCode(),
   });
 
-  const loadData = () => {
+  const loadData = async () => {
     setCoupons(getCoupons());
+    const synced = await fetchAdminCoupons();
+    setCoupons(synced);
   };
 
   useEffect(() => {
     loadData();
   }, []);
+
+  // Pre-fill Return Store Credit modal if navigated from Admin Orders
+  useEffect(() => {
+    const returnOrder = searchParams.get('returnOrder');
+    if (returnOrder) {
+      setReturnCreditData({
+        order_reference: returnOrder.toUpperCase(),
+        customer_name: searchParams.get('name') || '',
+        customer_phone: searchParams.get('phone') || '',
+        original_amount: Number(searchParams.get('amount')) || 1199,
+        return_fee_deducted: defaultReturnFee,
+        code: generateStoreCreditCode(),
+      });
+      setIsReturnCreditModalOpen(true);
+      searchParams.delete('returnOrder');
+      searchParams.delete('name');
+      searchParams.delete('phone');
+      searchParams.delete('amount');
+      setSearchParams(searchParams, { replace: true });
+    }
+  }, [searchParams, defaultReturnFee]);
 
   const showNotification = (type: 'success' | 'error', message: string) => {
     setNotification({ type, message });
@@ -109,13 +138,16 @@ export const AdminCoupons: React.FC = () => {
     setTimeout(() => setCopiedCode(null), 2000);
   };
 
-  const handleCopyWhatsAppText = (coupon: Coupon) => {
+  const buildCreditWhatsAppMessage = (coupon: Coupon) => {
     const expiryDate = coupon.expires_at
       ? new Date(coupon.expires_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
-      : '6 Months from issue';
-    
-    const text = `Hi ${coupon.customer_name || 'Customer'},\n\nYour return for Order #${coupon.order_reference || 'Recent Order'} has been inspected and approved. As per our policy, a ₹${coupon.return_fee_deducted || 100} return processing fee was deducted, and your Store Credit is ready:\n\n✨ Store Credit Amount: ₹${coupon.discount_value.toLocaleString('en-IN')}\n🔑 Private Coupon Code: ${coupon.code}\n⏳ Validity: 6 Months (Valid until ${expiryDate})\n\nYou can use this private code at checkout on https://www.aleezperfumes.in.\n\nThank you for choosing Aleez Perfumes! 🌟`;
+      : `${creditMonths} Months from issue`;
 
+    return `Hi ${coupon.customer_name || 'Customer'},\n\nYour return for Order #${coupon.order_reference || 'Recent Order'} has been inspected and approved. As per our policy, a ₹${coupon.return_fee_deducted ?? defaultReturnFee} return processing fee was deducted, and your Store Credit is ready:\n\n✨ Store Credit Amount: ₹${coupon.discount_value.toLocaleString('en-IN')}\n🔑 Private Coupon Code: ${coupon.code}\n⏳ Validity: ${creditMonths} Months (Valid until ${expiryDate})\n\nYou can use this private code at checkout on https://www.aleezperfumes.in.\n\nThank you for choosing ${settings.brand_name || 'Aleez Perfumes'}! 🌟`;
+  };
+
+  const handleCopyWhatsAppText = (coupon: Coupon) => {
+    const text = buildCreditWhatsAppMessage(coupon);
     navigator.clipboard.writeText(text);
     setCopiedWhatsAppMsg(coupon.code);
     setTimeout(() => setCopiedWhatsAppMsg(null), 2500);
@@ -146,7 +178,7 @@ export const AdminCoupons: React.FC = () => {
       customer_name: '',
       customer_phone: '',
       original_amount: 1199,
-      return_fee_deducted: 100,
+      return_fee_deducted: defaultReturnFee,
       code: generateStoreCreditCode(),
     });
     setIsReturnCreditModalOpen(true);
@@ -251,18 +283,18 @@ export const AdminCoupons: React.FC = () => {
     }
 
     const code = returnCreditData.code.trim().toUpperCase() || generateStoreCreditCode();
-    // 6 months validity from today
-    const sixMonthsExpiry = new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString();
+    // Configured validity months (default 6 months)
+    const expiryDate = new Date(Date.now() + creditMonths * 30 * 24 * 60 * 60 * 1000).toISOString();
 
     const saved = saveCoupon({
       code,
       discount_type: 'fixed',
       discount_value: netCredit,
       min_order_amount: 0,
-      description: `Store Credit: Return for Order ${returnCreditData.order_reference || 'ALZ'} (-₹${returnCreditData.return_fee_deducted} fee deducted). Valid 6 months.`,
+      description: `Store Credit: Return for Order ${returnCreditData.order_reference || 'ALZ'} (-₹${returnCreditData.return_fee_deducted} fee deducted). Valid ${creditMonths} months.`,
       is_active: true,
       visibility: 'private',
-      expires_at: sixMonthsExpiry,
+      expires_at: expiryDate,
       customer_name: returnCreditData.customer_name.trim() || 'Store Credit Client',
       customer_phone: returnCreditData.customer_phone.trim() || undefined,
       order_reference: returnCreditData.order_reference.trim() || undefined,
@@ -650,18 +682,33 @@ export const AdminCoupons: React.FC = () => {
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end space-x-1.5">
                           {isPrivate && (
-                            <button
-                              type="button"
-                              onClick={() => handleCopyWhatsAppText(coupon)}
-                              className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded transition-colors"
-                              title="Copy WhatsApp message for client"
-                            >
-                              {copiedWhatsAppMsg === coupon.code ? (
-                                <Check className="w-3.5 h-3.5 text-emerald-600" />
-                              ) : (
-                                <MessageSquare className="w-3.5 h-3.5" />
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyWhatsAppText(coupon)}
+                                className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded transition-colors"
+                                title="Copy WhatsApp message for client"
+                              >
+                                {copiedWhatsAppMsg === coupon.code ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <MessageSquare className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                              {coupon.customer_phone && (
+                                <a
+                                  href={`https://wa.me/${coupon.customer_phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
+                                    buildCreditWhatsAppMessage(coupon)
+                                  )}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="p-1.5 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded transition-colors"
+                                  title={`Send via WhatsApp to ${coupon.customer_phone}`}
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </a>
                               )}
-                            </button>
+                            </>
                           )}
                           <button
                             type="button"
@@ -718,10 +765,10 @@ export const AdminCoupons: React.FC = () => {
               <div className="p-3 bg-purple-50 border border-purple-200 rounded-lg text-purple-900 space-y-1">
                 <p className="font-semibold flex items-center space-x-1.5">
                   <ShieldAlert className="w-3.5 h-3.5 text-purple-700 shrink-0" />
-                  <span>Return Policy Standard: Deduct ₹100 Return Processing Fee</span>
+                  <span>Return Policy Standard: Deduct ₹{defaultReturnFee} Return Processing Fee</span>
                 </p>
                 <p className="text-[11px] text-purple-700 font-light">
-                  Per Aleez Perfumes policy, returns are credited as private store credit valid for 6 months. No bank reversals.
+                  Per {settings.brand_name || 'Aleez Perfumes'} policy, returns are credited as private store credit valid for {creditMonths} months. No bank reversals.
                 </p>
               </div>
 

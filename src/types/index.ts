@@ -190,6 +190,41 @@ export interface StoreSettings {
   whatsapp_phone_number_id?: string;
   whatsapp_bsp_api_key?: string;
   whatsapp_bsp_endpoint?: string;
+
+  // Business, Footer & Contact Page Details
+  legal_entity_name?: string;
+  grievance_email?: string;
+  operating_hours?: string;
+  footer_description?: string;
+  footer_copyright?: string;
+
+  // Return, Exchange & Shipping Policy Rules
+  return_window_days?: number;
+  return_fee?: number;
+  exchange_fee?: number;
+  exchange_days_text?: string;
+  store_credit_months?: number;
+  shipping_dispatch_hours?: string;
+  shipping_transit_days?: string;
+
+  // Custom Fragrance Studio Pricing
+  custom_scent_price_50ml?: number;
+  custom_scent_price_100ml?: number;
+
+  // About Us Page Content
+  about_hero_tag?: string;
+  about_title_line1?: string;
+  about_title_line2?: string;
+  about_intro?: string;
+  about_banner_image?: string;
+  about_quote?: string;
+  about_principles?: Array<{
+    title: string;
+    description: string;
+  }>;
+  about_cta_tag?: string;
+  about_cta_title?: string;
+  about_cta_description?: string;
 }
 
 export interface RazorpayOptions {
@@ -231,6 +266,7 @@ export interface HomepageContent {
     secondary_btn_link: string;
     video_url: string;
     fallback_image_url: string;
+    trust_badges?: string[];
   };
   spotlight: {
     enabled: boolean;
@@ -266,6 +302,27 @@ export interface HomepageContent {
       link: string;
     }>;
   };
+  masterclass_squircles?: {
+    enabled: boolean;
+    title: string;
+    cards: Array<{
+      id: string;
+      title: string;
+      link: string;
+      is_ring_badge?: boolean;
+    }>;
+  };
+  scented_delights?: {
+    enabled: boolean;
+    title: string;
+    subtitle: string;
+    cards: Array<{
+      id: string;
+      title: string;
+      image_url: string;
+      link: string;
+    }>;
+  };
   bestsellers_section: {
     badge: string;
     title: string;
@@ -280,6 +337,7 @@ export interface HomepageContent {
     description: string;
     button_text: string;
     whatsapp_consult_text: string;
+    notes?: string[];
   };
   pillars: Array<{
     id: string;
@@ -291,6 +349,7 @@ export interface HomepageContent {
     badge: string;
     title: string;
     subtitle: string;
+    button_text?: string;
   };
 }
 

@@ -66,7 +66,7 @@ export const HomePage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(true);
-  const [selectedSpotlightSize, setSelectedSpotlightSize] = useState<'50ml' | '100ml'>('50ml');
+  const [selectedSpotlightSize, setSelectedSpotlightSize] = useState<string>('50ml');
   const [spotlightAdded, setSpotlightAdded] = useState(false);
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterStatus, setNewsletterStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
@@ -105,7 +105,7 @@ export const HomePage: React.FC = () => {
   const [selectedCustomNotes, setSelectedCustomNotes] = useState<string[]>(['Rich Oud & Amber']);
 
   const videoRef = useRef<HTMLVideoElement>(null);
-  const { formatPrice } = useSettings();
+  const { formatPrice, settings } = useSettings();
   const { addToCart, setIsCartOpen } = useCart();
 
   useEffect(() => {
@@ -187,12 +187,47 @@ export const HomePage: React.FC = () => {
   const bottleSizeText = content.spotlight?.bottle_size_text || '50 ML';
   const buttonText = content.spotlight?.button_text || 'Add To Cart';
 
+  // Compute dynamic size options & prices for the Spotlight product
+  const spotlightSizeOptions =
+    spotlightProduct?.size_options && spotlightProduct.size_options.length > 0
+      ? spotlightProduct.size_options
+      : [
+          {
+            size: '50ml',
+            label: '50 ML',
+            price: spotlightPrice,
+            sale_price: spotlightSalePrice ?? null,
+          },
+          {
+            size: '100ml',
+            label: '100 ML',
+            price: spotlightProduct?.price_100ml ?? Math.round(spotlightPrice * 1.6),
+            sale_price:
+              spotlightProduct?.sale_price_100ml !== undefined
+                ? spotlightProduct.sale_price_100ml
+                : spotlightSalePrice
+                ? Math.round(spotlightSalePrice * 1.6)
+                : null,
+          },
+        ];
+
+  const activeSpotlightOption =
+    spotlightSizeOptions.find((o) => o.size.toLowerCase() === selectedSpotlightSize.toLowerCase()) ||
+    spotlightSizeOptions[0];
+
+  const activeSpotlightRegularPrice = activeSpotlightOption.price;
+  const activeSpotlightSalePrice = activeSpotlightOption.sale_price;
+  const activeSpotlightFinalPrice =
+    activeSpotlightSalePrice !== null && activeSpotlightSalePrice !== undefined
+      ? activeSpotlightSalePrice
+      : activeSpotlightRegularPrice;
+
   const handleAddSpotlightToCart = () => {
     const productToAdd: Product = spotlightProduct ? {
       ...spotlightProduct,
       name: spotlightName,
-      price: spotlightPrice,
-      sale_price: spotlightSalePrice ?? null,
+      price: activeSpotlightRegularPrice,
+      sale_price: activeSpotlightSalePrice ?? null,
       category_name: spotlightCategory,
       images: [{ id: 'spotlight-img', product_id: spotlightProduct.id, image_url: spotlightImage, is_primary: true, display_order: 0 }],
     } : {
@@ -201,8 +236,8 @@ export const HomePage: React.FC = () => {
       slug: 'weekly-spotlight',
       category_id: 'cat-spotlight',
       category_name: spotlightCategory,
-      price: spotlightPrice,
-      sale_price: spotlightSalePrice ?? null,
+      price: activeSpotlightRegularPrice,
+      sale_price: activeSpotlightSalePrice ?? null,
       description: spotlightDescription,
       top_notes: topNotes,
       heart_notes: heartNotes,
@@ -220,7 +255,7 @@ export const HomePage: React.FC = () => {
       created_at: new Date().toISOString(),
     };
 
-    const res = addToCart(productToAdd, 1);
+    const res = addToCart(productToAdd, 1, activeSpotlightOption.size, activeSpotlightFinalPrice);
     if (res.success) {
       setSpotlightAdded(true);
       setIsCartOpen(true);
@@ -320,18 +355,18 @@ export const HomePage: React.FC = () => {
 
           {/* Hero 24 Feature / Trust Row */}
           <div className="pt-8 sm:pt-10 border-t border-white/15 w-full max-w-2xl grid grid-cols-2 sm:grid-cols-3 gap-4 text-neutral-300 text-xs font-light tracking-wider animate-fade-in">
-            <div className="flex items-center space-x-2">
-              <Droplets className="w-3.5 h-3.5 text-white flex-shrink-0" />
-              <span className="text-[11px] uppercase tracking-wider text-neutral-200">100% Pure Oils</span>
-            </div>
-            <div className="flex items-center space-x-2">
-              <Award className="w-3.5 h-3.5 text-white flex-shrink-0" />
-              <span className="text-[11px] uppercase tracking-wider text-neutral-200">Extrait Strength</span>
-            </div>
-            <div className="flex items-center space-x-2 col-span-2 sm:col-span-1">
-              <Truck className="w-3.5 h-3.5 text-white flex-shrink-0" />
-              <span className="text-[11px] uppercase tracking-wider text-neutral-200">Express Delivery</span>
-            </div>
+            {(content.hero.trust_badges && content.hero.trust_badges.length >= 3
+              ? content.hero.trust_badges
+              : ['100% Pure Oils', 'Extrait Strength', 'Express Delivery']
+            ).map((badgeText, idx) => {
+              const IconComp = idx === 0 ? Droplets : idx === 1 ? Award : Truck;
+              return (
+                <div key={idx} className={`flex items-center space-x-2 ${idx === 2 ? 'col-span-2 sm:col-span-1' : ''}`}>
+                  <IconComp className="w-3.5 h-3.5 text-white flex-shrink-0" />
+                  <span className="text-[11px] uppercase tracking-wider text-neutral-200">{badgeText}</span>
+                </div>
+              );
+            })}
           </div>
         </div>
       </section>
@@ -438,16 +473,16 @@ export const HomePage: React.FC = () => {
                 <div className="pt-2 border-t border-neutral-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="flex items-baseline space-x-3">
                     <span className="font-serif text-3xl font-semibold text-black">
-                      {formatPrice(spotlightSalePrice || spotlightPrice)}
+                      {formatPrice(activeSpotlightFinalPrice)}
                     </span>
-                    {spotlightSalePrice && spotlightPrice > spotlightSalePrice && (
+                    {activeSpotlightSalePrice && activeSpotlightRegularPrice > activeSpotlightSalePrice && (
                       <span className="text-base text-neutral-400 line-through font-mono">
-                        {formatPrice(spotlightPrice)}
+                        {formatPrice(activeSpotlightRegularPrice)}
                       </span>
                     )}
-                    {spotlightSalePrice && spotlightPrice > spotlightSalePrice && (
+                    {activeSpotlightSalePrice && activeSpotlightRegularPrice > activeSpotlightSalePrice && (
                       <span className="text-xs text-neutral-900 font-medium uppercase tracking-wider border border-neutral-300 px-2 py-0.5 rounded-sm">
-                        Save ₹{spotlightPrice - spotlightSalePrice}
+                        Save ₹{activeSpotlightRegularPrice - activeSpotlightSalePrice}
                       </span>
                     )}
                   </div>
@@ -455,26 +490,23 @@ export const HomePage: React.FC = () => {
                   {/* Size buttons */}
                   <div className="flex items-center space-x-2">
                     <span className="text-xs uppercase tracking-wider text-neutral-600 font-medium">Size:</span>
-                    <button
-                      onClick={() => setSelectedSpotlightSize('50ml')}
-                      className={`px-3 py-1 text-xs rounded-sm border font-medium transition-all ${
-                        selectedSpotlightSize === '50ml'
-                          ? 'bg-black text-white border-black'
-                          : 'bg-white text-neutral-800 border-neutral-300 hover:border-black'
-                      }`}
-                    >
-                      50 ml
-                    </button>
-                    <button
-                      onClick={() => setSelectedSpotlightSize('100ml')}
-                      className={`px-3 py-1 text-xs rounded-sm border font-medium transition-all ${
-                        selectedSpotlightSize === '100ml'
-                          ? 'bg-black text-white border-black'
-                          : 'bg-white text-neutral-800 border-neutral-300 hover:border-black'
-                      }`}
-                    >
-                      100 ml
-                    </button>
+                    {spotlightSizeOptions.map((opt) => {
+                      const isSel = activeSpotlightOption.size.toLowerCase() === opt.size.toLowerCase();
+                      return (
+                        <button
+                          key={opt.size}
+                          type="button"
+                          onClick={() => setSelectedSpotlightSize(opt.size)}
+                          className={`px-3 py-1 text-xs rounded-sm border font-medium transition-all ${
+                            isSel
+                              ? 'bg-black text-white border-black'
+                              : 'bg-white text-neutral-800 border-neutral-300 hover:border-black'
+                          }`}
+                        >
+                          {opt.size.toUpperCase()}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -492,7 +524,7 @@ export const HomePage: React.FC = () => {
                     ) : (
                       <>
                         <ShoppingBag className="w-4 h-4" />
-                        <span>{buttonText} • {selectedSpotlightSize}</span>
+                        <span>{buttonText} • {activeSpotlightOption.size.toUpperCase()}</span>
                       </>
                     )}
                   </button>
@@ -593,153 +625,107 @@ export const HomePage: React.FC = () => {
       {/* ========================================================================= */}
       {/* 4. HANDPICKED SPECIALTIES (4 Squircle Category Showcase)                  */}
       {/* ========================================================================= */}
-      <section className="bg-[#f4f3f1] py-14 sm:py-20 border-y border-neutral-200/70">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-          <p className="text-center text-[11px] sm:text-xs uppercase tracking-[0.28em] text-neutral-700 font-medium mb-10 sm:mb-14">
-            Our True Masterclass Into Handpicked Specialties
-          </p>
+      {content.masterclass_squircles?.enabled !== false && (
+        <section className="bg-[#f4f3f1] py-14 sm:py-20 border-y border-neutral-200/70">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+            <p className="text-center text-[11px] sm:text-xs uppercase tracking-[0.28em] text-neutral-700 font-medium mb-10 sm:mb-14">
+              {content.masterclass_squircles?.title || 'Our True Masterclass Into Handpicked Specialties'}
+            </p>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-6 sm:gap-10 lg:gap-14 justify-items-center max-w-4xl mx-auto">
-            {/* 1. Best Sellers */}
-            <Link
-              to="/shop?filter=bestseller"
-              className="group w-36 h-36 sm:w-44 sm:h-44 rounded-[28px] sm:rounded-[34px] bg-neutral-700 hover:bg-neutral-800 flex items-center justify-center p-4 shadow-md hover:shadow-xl hover:-translate-y-1.5 transition-all duration-300"
-            >
-              <span className="font-serif text-sm sm:text-base tracking-[0.16em] text-[#f3efe6] uppercase text-center leading-relaxed font-normal">
-                Best
-                <br />
-                Sellers
-              </span>
-            </Link>
-
-            {/* 2. Perfumes */}
-            <Link
-              to="/shop?category=eau-de-parfum"
-              className="group w-36 h-36 sm:w-44 sm:h-44 rounded-[28px] sm:rounded-[34px] bg-neutral-700 hover:bg-neutral-800 flex items-center justify-center p-4 shadow-md hover:shadow-xl hover:-translate-y-1.5 transition-all duration-300"
-            >
-              <span className="font-serif text-sm sm:text-base tracking-[0.16em] text-[#f3efe6] uppercase text-center leading-relaxed font-normal">
-                Perfumes
-              </span>
-            </Link>
-
-            {/* 3. Perfume Oils */}
-            <Link
-              to="/shop?category=artisanal-attars"
-              className="group w-36 h-36 sm:w-44 sm:h-44 rounded-[28px] sm:rounded-[34px] bg-neutral-700 hover:bg-neutral-800 flex items-center justify-center p-4 shadow-md hover:shadow-xl hover:-translate-y-1.5 transition-all duration-300"
-            >
-              <span className="font-serif text-sm sm:text-base tracking-[0.16em] text-[#f3efe6] uppercase text-center leading-relaxed font-normal">
-                Perfume
-                <br />
-                Oils
-              </span>
-            </Link>
-
-            {/* 4. New Arrivals (Circular NEW ring around ARRIVALS) */}
-            <Link
-              to="/shop?sort=newest"
-              className="group relative w-36 h-36 sm:w-44 sm:h-44 rounded-[28px] sm:rounded-[34px] bg-neutral-700 hover:bg-neutral-800 flex items-center justify-center p-3 shadow-md hover:shadow-xl hover:-translate-y-1.5 transition-all duration-300"
-            >
-              <svg
-                viewBox="0 0 120 120"
-                className="w-28 h-28 sm:w-32 sm:h-32 text-[#f3efe6] transition-transform duration-700 group-hover:rotate-45"
-                aria-hidden="true"
-              >
-                <defs>
-                  <path
-                    id="newArrivalsRing"
-                    d="M 60, 60 m -42, 0 a 42,42 0 1,1 84,0 a 42,42 0 1,1 -84,0"
-                  />
-                </defs>
-                <text
-                  fill="currentColor"
-                  fontSize="8.5"
-                  fontWeight="500"
-                  letterSpacing="2.4"
-                  className="uppercase font-sans"
-                >
-                  <textPath href="#newArrivalsRing" startOffset="0%">
-                    • NEW • NEW • NEW • NEW • NEW • NEW
-                  </textPath>
-                </text>
-              </svg>
-              <span className="absolute font-serif text-[11px] sm:text-xs tracking-[0.18em] text-[#f3efe6] uppercase text-center font-normal">
-                Arrivals
-              </span>
-            </Link>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-6 sm:gap-10 lg:gap-14 justify-items-center max-w-4xl mx-auto">
+              {(content.masterclass_squircles?.cards || initialHomepageContent.masterclass_squircles!.cards).map((sq) =>
+                sq.is_ring_badge ? (
+                  <Link
+                    key={sq.id}
+                    to={sq.link}
+                    className="group relative w-36 h-36 sm:w-44 sm:h-44 rounded-[28px] sm:rounded-[34px] bg-neutral-700 hover:bg-neutral-800 flex items-center justify-center p-3 shadow-md hover:shadow-xl hover:-translate-y-1.5 transition-all duration-300"
+                  >
+                    <svg
+                      viewBox="0 0 120 120"
+                      className="w-28 h-28 sm:w-32 sm:h-32 text-[#f3efe6] transition-transform duration-700 group-hover:rotate-45"
+                      aria-hidden="true"
+                    >
+                      <defs>
+                        <path
+                          id={`ring-${sq.id}`}
+                          d="M 60, 60 m -42, 0 a 42,42 0 1,1 84,0 a 42,42 0 1,1 -84,0"
+                        />
+                      </defs>
+                      <text
+                        fill="currentColor"
+                        fontSize="8.5"
+                        fontWeight="500"
+                        letterSpacing="2.4"
+                        className="uppercase font-sans"
+                      >
+                        <textPath href={`#ring-${sq.id}`} startOffset="0%">
+                          • NEW • NEW • NEW • NEW • NEW • NEW
+                        </textPath>
+                      </text>
+                    </svg>
+                    <span className="absolute font-serif text-[11px] sm:text-xs tracking-[0.18em] text-[#f3efe6] uppercase text-center font-normal">
+                      {sq.title}
+                    </span>
+                  </Link>
+                ) : (
+                  <Link
+                    key={sq.id}
+                    to={sq.link}
+                    className="group w-36 h-36 sm:w-44 sm:h-44 rounded-[28px] sm:rounded-[34px] bg-neutral-700 hover:bg-neutral-800 flex items-center justify-center p-4 shadow-md hover:shadow-xl hover:-translate-y-1.5 transition-all duration-300"
+                  >
+                    <span className="font-serif text-sm sm:text-base tracking-[0.16em] text-[#f3efe6] uppercase text-center leading-relaxed font-normal">
+                      {sq.title}
+                    </span>
+                  </Link>
+                )
+              )}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* ========================================================================= */}
       {/* 4B. SCENTED DELIGHTS (A Trio of Luxurious Fragrances)                     */}
       {/* ========================================================================= */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20">
-        <div className="text-center space-y-2 mb-10 sm:mb-12">
-          <h2 className="text-xl sm:text-2xl uppercase tracking-[0.26em] text-black font-normal">
-            Scented Delights
-          </h2>
-          <p className="text-[11px] sm:text-xs uppercase tracking-[0.22em] text-neutral-500 font-light">
-            A Trio of Luxurious Fragrances
-          </p>
-        </div>
+      {content.scented_delights?.enabled !== false && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20">
+          <div className="text-center space-y-2 mb-10 sm:mb-12">
+            <h2 className="text-xl sm:text-2xl uppercase tracking-[0.26em] text-black font-normal">
+              {content.scented_delights?.title || 'Scented Delights'}
+            </h2>
+            <p className="text-[11px] sm:text-xs uppercase tracking-[0.22em] text-neutral-500 font-light">
+              {content.scented_delights?.subtitle || 'A Trio of Luxurious Fragrances'}
+            </p>
+          </div>
 
-        {/* Mobile Horizontal Swipe Slider / Desktop 3-Column Grid */}
-        <div className="flex md:grid md:grid-cols-3 gap-4 sm:gap-8 overflow-x-auto md:overflow-x-visible pb-4 md:pb-0 snap-x snap-mandatory scrollbar-none px-4 sm:px-0 -mx-4 sm:mx-0">
-          {/* 1. Body Creams */}
-          <Link
-            to="/shop?category=body-creams"
-            className="group block text-center flex-shrink-0 w-[78%] sm:w-[65%] md:w-auto snap-center"
-          >
-            <div className="aspect-[16/10] w-full overflow-hidden bg-neutral-100">
-              <img
-                src="/images/body-creams.jpg"
-                alt="Aleez Perfumes Body Creams"
-                className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-700"
-                loading="lazy"
-              />
-            </div>
-            <span className="block mt-4 text-xs sm:text-sm uppercase tracking-[0.24em] text-neutral-800 group-hover:text-black font-normal">
-              Body Creams
-            </span>
-          </Link>
-
-          {/* 2. Candles */}
-          <Link
-            to="/shop?category=candles"
-            className="group block text-center flex-shrink-0 w-[78%] sm:w-[65%] md:w-auto snap-center"
-          >
-            <div className="aspect-[16/10] w-full overflow-hidden bg-neutral-100">
-              <img
-                src="/images/candles.jpg"
-                alt="Aleez Perfumes Scented Candles"
-                className="w-full h-full object-cover object-center scale-[1.22] origin-[50%_68%] group-hover:scale-[1.28] transition-transform duration-700"
-                loading="lazy"
-              />
-            </div>
-            <span className="block mt-4 text-xs sm:text-sm uppercase tracking-[0.24em] text-neutral-800 group-hover:text-black font-normal">
-              Candles
-            </span>
-          </Link>
-
-          {/* 3. Bakhoor */}
-          <Link
-            to="/shop?category=bakhoor"
-            className="group block text-center flex-shrink-0 w-[78%] sm:w-[65%] md:w-auto snap-center"
-          >
-            <div className="aspect-[16/10] w-full overflow-hidden bg-neutral-100">
-              <img
-                src="/images/bakhoor.jpg"
-                alt="Aleez Perfumes Bakhoor"
-                className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-700"
-                loading="lazy"
-              />
-            </div>
-            <span className="block mt-4 text-xs sm:text-sm uppercase tracking-[0.24em] text-neutral-800 group-hover:text-black font-normal">
-              Bakhoor
-            </span>
-          </Link>
-        </div>
-      </section>
+          {/* Mobile Horizontal Swipe Slider / Desktop 3-Column Grid */}
+          <div className="flex md:grid md:grid-cols-3 gap-4 sm:gap-8 overflow-x-auto md:overflow-x-visible pb-4 md:pb-0 snap-x snap-mandatory scrollbar-none px-4 sm:px-0 -mx-4 sm:mx-0">
+            {(content.scented_delights?.cards || initialHomepageContent.scented_delights!.cards).map((item) => (
+              <Link
+                key={item.id}
+                to={item.link}
+                className="group block text-center flex-shrink-0 w-[78%] sm:w-[65%] md:w-auto snap-center"
+              >
+                <div className="aspect-[16/10] w-full overflow-hidden bg-neutral-100">
+                  <img
+                    src={item.image_url}
+                    alt={item.title}
+                    className={`w-full h-full object-cover object-center transition-transform duration-700 ${
+                      item.image_url?.includes('candles.jpg')
+                        ? 'scale-[1.22] origin-[50%_68%] group-hover:scale-[1.28]'
+                        : 'group-hover:scale-105'
+                    }`}
+                    loading="lazy"
+                  />
+                </div>
+                <span className="block mt-4 text-xs sm:text-sm uppercase tracking-[0.24em] text-neutral-800 group-hover:text-black font-normal">
+                  {item.title}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* ========================================================================= */}
       {/* 5. CUSTOM PERFUMERY STUDIO                                                */}
@@ -763,15 +749,18 @@ export const HomePage: React.FC = () => {
                   Select Notes You Love:
                 </span>
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  {[
-                    'Rich Oud & Amber',
-                    'Calabrian Bergamot & Citrus',
-                    'Bulgarian Damask Rose',
-                    'Madagascar Vanilla & Tonka',
-                    'Smoked Leather & Tobacco',
-                    'Creamy Mysore Sandalwood',
-                    'Cardamom & Warm Saffron',
-                  ].map((note) => {
+                  {(content.bespoke_studio.notes && content.bespoke_studio.notes.length > 0
+                    ? content.bespoke_studio.notes
+                    : [
+                        'Rich Oud & Amber',
+                        'Calabrian Bergamot & Citrus',
+                        'Bulgarian Damask Rose',
+                        'Madagascar Vanilla & Tonka',
+                        'Smoked Leather & Tobacco',
+                        'Creamy Mysore Sandalwood',
+                        'Cardamom & Warm Saffron',
+                      ]
+                  ).map((note) => {
                     const isSelected = selectedCustomNotes.includes(note);
                     return (
                       <button
@@ -806,8 +795,8 @@ export const HomePage: React.FC = () => {
                 </Link>
 
                 <a
-                  href={`https://wa.me/919345526905?text=${encodeURIComponent(
-                    `Hi Aleez Perfumes, I would like to create a signature custom fragrance with the following notes: ${selectedCustomNotes.join(
+                  href={`https://wa.me/${(settings.phone || '919345526905').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
+                    `Hi ${settings.brand_name || 'Aleez Perfumes'}, I would like to create a signature custom fragrance with the following notes: ${selectedCustomNotes.join(
                       ', '
                     )}.`
                   )}`}
@@ -820,7 +809,7 @@ export const HomePage: React.FC = () => {
                 </a>
               </div>
               <p className="text-[11px] text-neutral-400 mt-3 font-light text-center">
-                Direct consultation with our Master Perfumer • Phone / WhatsApp: +91 9345526905
+                Direct consultation with our Master Perfumer • Phone / WhatsApp: {settings.phone || '+91 9345526905'}
               </p>
             </div>
           </div>
@@ -883,7 +872,7 @@ export const HomePage: React.FC = () => {
             disabled={newsletterStatus === 'loading'}
             className="w-full sm:w-auto px-6 py-3 bg-black hover:bg-neutral-800 disabled:bg-neutral-600 text-white text-xs uppercase tracking-widest font-semibold rounded-sm transition-all shadow-sm flex-shrink-0 focus:outline-none focus:ring-1 focus:ring-black"
           >
-            {newsletterStatus === 'loading' ? 'Joining...' : 'Subscribe'}
+            {newsletterStatus === 'loading' ? 'Joining...' : (content.newsletter.button_text || 'Subscribe')}
           </button>
         </form>
 

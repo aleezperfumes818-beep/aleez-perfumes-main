@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { CartItem, Product, Coupon } from '../types';
-import { validateCoupon } from '../lib/couponService';
+import { validateCouponAsync } from '../lib/couponService';
 
 interface CartContextType {
   cart: CartItem[];
@@ -23,7 +23,7 @@ interface CartContextType {
   progressToFreeShipping: number;
   appliedCoupon: Coupon | null;
   discountAmount: number;
-  applyCoupon: (code: string) => { success: boolean; message: string };
+  applyCoupon: (code: string) => Promise<{ success: boolean; message: string }>;
   removeCoupon: () => void;
 }
 
@@ -251,13 +251,12 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const total = Math.max(0, subtotal - discountAmount + shippingCharge);
   const itemCount = cart.reduce((count, item) => count + item.quantity, 0);
 
-  const progressToFreeShipping = Math.min(
-    100,
-    Math.round((subtotal / FREE_SHIPPING_THRESHOLD) * 100)
-  );
+  const progressToFreeShipping = FREE_SHIPPING_THRESHOLD > 0
+    ? Math.min(100, Math.round((subtotal / FREE_SHIPPING_THRESHOLD) * 100))
+    : 100;
 
-  const applyCoupon = (rawCode: string): { success: boolean; message: string } => {
-    const res = validateCoupon(rawCode, subtotal);
+  const applyCoupon = async (rawCode: string): Promise<{ success: boolean; message: string }> => {
+    const res = await validateCouponAsync(rawCode, subtotal);
     if (!res.valid || !res.coupon) {
       return { success: false, message: res.error || 'Invalid coupon code.' };
     }

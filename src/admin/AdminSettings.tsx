@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Settings, Save, CheckCircle, AlertCircle, RefreshCw, Users, ArrowRight, ShieldCheck, Truck, MessageCircle, Calculator, Search } from 'lucide-react';
 import { useSettings } from '../context/SettingsContext';
@@ -32,6 +32,36 @@ export const AdminSettings: React.FC = () => {
     whatsapp_bsp_api_key: settings.whatsapp_bsp_api_key || '',
     whatsapp_bsp_endpoint: settings.whatsapp_bsp_endpoint || '',
   });
+
+  // Sync form fields once Supabase store settings finish loading asynchronously
+  useEffect(() => {
+    setFormData((prev) => ({
+      ...prev,
+      brand_name: settings.brand_name || prev.brand_name,
+      tagline: settings.tagline || prev.tagline,
+      description: settings.description ?? prev.description,
+      phone: settings.phone || prev.phone,
+      whatsapp: settings.whatsapp || settings.phone || prev.whatsapp,
+      email: settings.email || prev.email,
+      instagram: settings.instagram || prev.instagram,
+      instagram_url: settings.instagram_url || prev.instagram_url,
+      currency: settings.currency || prev.currency,
+      currency_symbol: settings.currency_symbol || prev.currency_symbol,
+      free_shipping_threshold: settings.free_shipping_threshold ?? prev.free_shipping_threshold,
+      standard_shipping_fee: settings.standard_shipping_fee ?? prev.standard_shipping_fee,
+      shipping_fee_type: settings.shipping_fee_type || prev.shipping_fee_type,
+      announcement_bar: settings.announcement_bar ?? prev.announcement_bar,
+      is_store_open: settings.is_store_open !== undefined ? settings.is_store_open : prev.is_store_open,
+      shiprocket_email: settings.shiprocket_email || prev.shiprocket_email,
+      shiprocket_password: settings.shiprocket_password || prev.shiprocket_password,
+      shiprocket_pickup_location: settings.shiprocket_pickup_location || prev.shiprocket_pickup_location,
+      shiprocket_pickup_pincode: settings.shiprocket_pickup_pincode || prev.shiprocket_pickup_pincode,
+      whatsapp_phone_number_id: settings.whatsapp_phone_number_id || prev.whatsapp_phone_number_id,
+      whatsapp_access_token: settings.whatsapp_access_token || prev.whatsapp_access_token,
+      whatsapp_bsp_api_key: settings.whatsapp_bsp_api_key || prev.whatsapp_bsp_api_key,
+      whatsapp_bsp_endpoint: settings.whatsapp_bsp_endpoint || prev.whatsapp_bsp_endpoint,
+    }));
+  }, [settings]);
 
   const [saved, setSaved] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -92,6 +122,7 @@ export const AdminSettings: React.FC = () => {
     try {
       await updateSettings({
         ...formData,
+        whatsapp: formData.phone.replace(/[\s-]/g, ''),
         free_shipping_threshold: Number(formData.free_shipping_threshold),
         standard_shipping_fee: Number(formData.standard_shipping_fee),
       });
@@ -630,13 +661,19 @@ export const AdminSettings: React.FC = () => {
           <p className="text-xs text-stone-500 font-light leading-relaxed">
             Need to grant access to store partners, managers, or fulfillment staff? You can add extra administrators or revoke access at any time from the Admins & Staff portal.
           </p>
-          <div className="pt-1">
+          <div className="pt-1 flex flex-wrap gap-3">
             <Link
               to="/admin/team"
               className="inline-flex items-center space-x-2 px-4 py-2.5 bg-stone-900 hover:bg-black text-amber-300 text-xs font-medium rounded-lg transition-colors shadow-sm"
             >
               <Users className="w-4 h-4" />
-              <span>Open Admins & Staff Manager</span>
+              <span>Open Admins &amp; Staff Manager</span>
+            </Link>
+            <Link
+              to="/admin/pages"
+              className="inline-flex items-center space-x-2 px-4 py-2.5 bg-stone-100 hover:bg-stone-200 text-black text-xs font-medium rounded-lg transition-colors border border-stone-300"
+            >
+              <span>Edit About Us, Return Fees &amp; Policies →</span>
             </Link>
           </div>
         </div>

@@ -1,4 +1,5 @@
 import { Coupon } from '../types';
+import { getAuthHeaders, supabase } from './supabase';
 
 export const DEFAULT_COUPONS: Coupon[] = [
   {
@@ -77,6 +78,69 @@ export const DEFAULT_COUPONS: Coupon[] = [
 
 const COUPONS_STORAGE_KEY = 'aleez_admin_coupons';
 
+const normalizeCoupons = (list: Coupon[]): Coupon[] =>
+  list.map((c) => ({
+    ...c,
+    visibility: c.visibility || (c.code.startsWith('CREDIT') ? 'private' : 'public'),
+  }));
+
+export const persistCouponsToServer = async (coupons: Coupon[]): Promise<void> => {
+  try {
+    const authHeaders = await getAuthHeaders();
+    const res = await fetch('/api/admin/coupons', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ coupons }),
+    });
+    if (res.ok) return;
+  } catch (e) {
+    // Fallback below
+  }
+  if (supabase) {
+    try {
+      await supabase.from('store_settings').upsert({ key: 'coupons', value: coupons });
+    } catch (e) {
+      console.warn('Direct Supabase coupon sync warning:', e);
+    }
+  }
+};
+
+export const fetchAdminCoupons = async (): Promise<Coupon[]> => {
+  try {
+    const authHeaders = await getAuthHeaders();
+    const res = await fetch('/api/admin/coupons', { headers: authHeaders });
+    if (res.ok) {
+      const json = await res.json();
+      if (Array.isArray(json.coupons) && json.coupons.length > 0) {
+        const normalized = normalizeCoupons(json.coupons);
+        localStorage.setItem(COUPONS_STORAGE_KEY, JSON.stringify(normalized));
+        return normalized;
+      }
+    }
+  } catch (e) {
+    // Fallback to local
+  }
+  const current = getCoupons();
+  // Seed Supabase with defaults if server had none yet
+  persistCouponsToServer(current).catch(() => {});
+  return current;
+};
+
+export const fetchPublicCoupons = async (): Promise<Coupon[]> => {
+  try {
+    const res = await fetch('/api/coupons');
+    if (res.ok) {
+      const json = await res.json();
+      if (Array.isArray(json.coupons)) {
+        return normalizeCoupons(json.coupons);
+      }
+    }
+  } catch (e) {
+    // Fallback to local
+  }
+  return getPublicCoupons();
+};
+
 export const getCoupons = (): Coupon[] => {
   try {
     const raw = localStorage.getItem(COUPONS_STORAGE_KEY);
@@ -86,11 +150,7 @@ export const getCoupons = (): Coupon[] => {
     }
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
-      // Normalize any legacy coupons missing visibility to 'public'
-      return parsed.map((c) => ({
-        ...c,
-        visibility: c.visibility || (c.code.startsWith('CREDIT') ? 'private' : 'public'),
-      }));
+      return normalizeCoupons(parsed);
     }
     return DEFAULT_COUPONS;
   } catch (err) {
@@ -150,6 +210,7 @@ export const saveCoupon = (coupon: Omit<Coupon, 'id'> & { id?: string }): Coupon
 
   try {
     localStorage.setItem(COUPONS_STORAGE_KEY, JSON.stringify(updated));
+    persistCouponsToServer(updated).catch(() => {});
   } catch (e) {
     console.error('Failed to save coupons:', e);
   }
@@ -163,6 +224,7 @@ export const deleteCoupon = (identifier: string): Coupon[] => {
   );
   try {
     localStorage.setItem(COUPONS_STORAGE_KEY, JSON.stringify(updated));
+    persistCouponsToServer(updated).catch(() => {});
   } catch (e) {
     console.error('Failed to delete coupon:', e);
   }
@@ -179,6 +241,7 @@ export const toggleCouponStatus = (identifier: string): Coupon[] => {
   });
   try {
     localStorage.setItem(COUPONS_STORAGE_KEY, JSON.stringify(updated));
+    persistCouponsToServer(updated).catch(() => {});
   } catch (e) {
     console.error('Failed to toggle coupon status:', e);
   }
@@ -188,10 +251,39 @@ export const toggleCouponStatus = (identifier: string): Coupon[] => {
 export const resetToDefaultCoupons = (): Coupon[] => {
   try {
     localStorage.setItem(COUPONS_STORAGE_KEY, JSON.stringify(DEFAULT_COUPONS));
+    persistCouponsToServer(DEFAULT_COUPONS).catch(() => {});
   } catch (e) {
     console.error('Failed to reset coupons:', e);
   }
   return DEFAULT_COUPONS;
+};
+
+export const validateCouponAsync = async (
+  rawCode: string,
+  subtotal: number
+): Promise<{ valid: boolean; coupon?: Coupon; error?: string }> => {
+  const code = rawCode.trim().toUpperCase();
+  if (!code) {
+    return { valid: false, error: 'Please enter a coupon code.' };
+  }
+
+  try {
+    const res = await fetch('/api/coupons/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, subtotal }),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      if (!json.notConfigured) {
+        return json;
+      }
+    }
+  } catch (e) {
+    // Fallback to local cache validation
+  }
+
+  return validateCoupon(rawCode, subtotal);
 };
 
 export const validateCoupon = (

@@ -763,7 +763,7 @@ export const CheckoutPage: React.FC = () => {
                 <span className="font-mono text-black font-medium">
                   {shippingCharge === 0 ? (
                     <span className="text-emerald-700 uppercase tracking-wider text-[11px] font-semibold">
-                      Free (Coupon)
+                      {isFreeShippingByCoupon ? 'Free (Coupon)' : 'FREE'}
                     </span>
                   ) : (
                     formatPrice(shippingCharge)

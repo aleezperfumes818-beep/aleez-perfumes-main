@@ -15,6 +15,7 @@ import {
   Lock,
   Sparkles,
   Tag,
+  FileText,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { Logo } from '../components/Logo';
@@ -44,8 +45,9 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
     { name: 'Products', path: '/admin/products', icon: Package },
     { name: 'Categories', path: '/admin/categories', icon: FolderTree },
     { name: 'Orders', path: '/admin/orders', icon: ShoppingBag },
-    { name: 'Coupons & Promos', path: '/admin/coupons', icon: Tag },
+    { name: 'Coupons & Credits', path: '/admin/coupons', icon: Tag },
     { name: 'Homepage Editor', path: '/admin/homepage', icon: Sparkles },
+    { name: 'Pages & Policies', path: '/admin/pages', icon: FileText },
     { name: 'Admins & Staff', path: '/admin/team', icon: Users },
     { name: 'Store Settings', path: '/admin/settings', icon: Settings },
   ];

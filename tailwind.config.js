@@ -9,9 +9,11 @@ export default {
       colors: {
         luxury: {
           bg: "#FFFFFF",         // Crisp white
+          cream: "#FAF9F6",      // Soft warm ivory canvas
           card: "#FFFFFF",       // Pure white card surfaces
           cardHover: "#F7F7F7",  // Subtle light hover
           charcoal: "#171717",   // Deep obsidian noir
+          dark: "#0A0A0A",       // Crisp deep ink
           border: "#E5E5E5",     // Clean light gray border
           borderDark: "#262626", // Deep dark border
           gold: "#0A0A0A",       // High fashion pure black primary

@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Tag, Check, X, Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useSettings } from '../context/SettingsContext';
-import { getPublicCoupons } from '../lib/couponService';
+import { getPublicCoupons, fetchPublicCoupons } from '../lib/couponService';
+import { Coupon } from '../types';
 
 interface CouponInputProps {
   className?: string;
@@ -19,8 +20,18 @@ export const CouponInput: React.FC<CouponInputProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [showOffers, setShowOffers] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [publicCoupons, setPublicCoupons] = useState<Coupon[]>(() => getPublicCoupons());
 
-  const handleApply = (couponToApply?: string) => {
+  useEffect(() => {
+    if (showOffersList) {
+      fetchPublicCoupons().then((list) => {
+        if (list.length > 0) setPublicCoupons(list);
+      });
+    }
+  }, [showOffersList]);
+
+  const handleApply = async (couponToApply?: string) => {
     setError(null);
     setSuccessMsg(null);
     const targetCode = couponToApply || code;
@@ -30,13 +41,18 @@ export const CouponInput: React.FC<CouponInputProps> = ({
       return;
     }
 
-    const res = applyCoupon(targetCode);
-    if (res.success) {
-      setSuccessMsg(res.message);
-      setCode('');
-      setShowOffers(false);
-    } else {
-      setError(res.message);
+    setApplying(true);
+    try {
+      const res = await applyCoupon(targetCode);
+      if (res.success) {
+        setSuccessMsg(res.message);
+        setCode('');
+        setShowOffers(false);
+      } else {
+        setError(res.message);
+      }
+    } finally {
+      setApplying(false);
     }
   };
 
@@ -115,10 +131,11 @@ export const CouponInput: React.FC<CouponInputProps> = ({
         </div>
         <button
           type="button"
+          disabled={applying}
           onClick={() => handleApply()}
-          className="px-4 py-2.5 bg-black hover:bg-neutral-800 text-white text-xs font-semibold uppercase tracking-wider rounded-sm transition-colors shrink-0"
+          className="px-4 py-2.5 bg-black hover:bg-neutral-800 disabled:opacity-50 text-white text-xs font-semibold uppercase tracking-wider rounded-sm transition-colors shrink-0"
         >
-          Apply
+          {applying ? '...' : 'Apply'}
         </button>
       </form>
 
@@ -151,7 +168,7 @@ export const CouponInput: React.FC<CouponInputProps> = ({
 
           {showOffers && (
             <div className="mt-2 space-y-2 border border-neutral-200 bg-neutral-50/70 p-3 rounded-sm animate-fade-in">
-              {getPublicCoupons().map((coupon) => {
+              {publicCoupons.map((coupon) => {
                 const isEligible = !coupon.min_order_amount || subtotal >= coupon.min_order_amount;
                 return (
                   <div

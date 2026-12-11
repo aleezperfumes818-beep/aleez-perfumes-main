@@ -17,6 +17,13 @@ import { useSettings } from '../context/SettingsContext';
 
 export const RefundPolicyPage: React.FC = () => {
   const { settings, getWhatsAppUrl } = useSettings();
+  const returnDays = settings.return_window_days ?? 3;
+  const returnFee = settings.return_fee ?? 100;
+  const exchangeFee = settings.exchange_fee ?? 250;
+  const exchangeDays = settings.exchange_days_text || '10-12 business days';
+  const creditMonths = settings.store_credit_months ?? 6;
+  const brandName = settings.brand_name || 'Aleez Perfumes';
+  const phoneDisplay = settings.phone || '+91 9345526905';
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-10 text-black">
@@ -58,25 +65,25 @@ export const RefundPolicyPage: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="p-5 rounded-2xl bg-white border border-neutral-200 space-y-2 shadow-sm">
           <RotateCcw className="w-6 h-6 text-black" aria-hidden="true" />
-          <h2 className="font-serif text-base text-black font-medium">3-Day Return Window</h2>
+          <h2 className="font-serif text-base text-black font-medium">{returnDays}-Day Return Window</h2>
           <p className="text-xs text-neutral-600 font-light leading-relaxed">
-            Returns accepted within 3 days of delivery. ₹100 return fee deducted; balance issued as Store Credit.
+            Returns accepted within {returnDays} days of delivery. ₹{returnFee} return fee deducted; balance issued as Store Credit.
           </p>
         </div>
 
         <div className="p-5 rounded-2xl bg-white border border-neutral-200 space-y-2 shadow-sm">
           <RefreshCw className="w-6 h-6 text-black" aria-hidden="true" />
-          <h2 className="font-serif text-base text-black font-medium">₹250 Exchange Option</h2>
+          <h2 className="font-serif text-base text-black font-medium">₹{exchangeFee} Exchange Option</h2>
           <p className="text-xs text-neutral-600 font-light leading-relaxed">
-            Exchanges available for a fee of ₹250 for changes in size, product, or variant (10-12 business days).
+            Exchanges available for a fee of ₹{exchangeFee} for changes in size, product, or variant ({exchangeDays}).
           </p>
         </div>
 
         <div className="p-5 rounded-2xl bg-white border border-neutral-200 space-y-2 shadow-sm">
           <Lock className="w-6 h-6 text-purple-700" aria-hidden="true" />
-          <h2 className="font-serif text-base text-black font-medium">6-Month Store Credit</h2>
+          <h2 className="font-serif text-base text-black font-medium">{creditMonths}-Month Store Credit</h2>
           <p className="text-xs text-neutral-600 font-light leading-relaxed">
-            Credits are issued as private coupon codes directly to you, valid for 6 months on any online purchase.
+            Credits are issued as private coupon codes directly to you, valid for {creditMonths} months on any online purchase.
           </p>
         </div>
       </div>
@@ -93,10 +100,10 @@ export const RefundPolicyPage: React.FC = () => {
           </div>
           <ul className="space-y-2.5 text-xs text-neutral-700 list-disc list-inside pl-1">
             <li>
-              <strong>Returns are accepted within 3 days of delivery.</strong> Requests initiated beyond 3 days cannot be accepted.
+              <strong>Returns are accepted within {returnDays} days of delivery.</strong> Requests initiated beyond {returnDays} days cannot be accepted.
             </li>
             <li>
-              <strong>A return is chargeable at ₹100</strong>, which will be deducted from your store credit balance to cover reverse courier logistics and inspection handling.
+              <strong>A return is chargeable at ₹{returnFee}</strong>, which will be deducted from your store credit balance to cover reverse courier logistics and inspection handling.
             </li>
             <li>
               <strong>Upon receiving and inspecting the returned item</strong>, the net balance will be credited as <strong>Store Credit (issued as a confidential Private Coupon Code)</strong>, which can be applied for future purchases at checkout.
@@ -117,10 +124,10 @@ export const RefundPolicyPage: React.FC = () => {
           </div>
           <ul className="space-y-2.5 text-xs text-neutral-700 list-disc list-inside pl-1">
             <li>
-              <strong>Exchanges are available for a flat charge of ₹250</strong>, applicable for changes in size (e.g., 50ml to 100ml), fragrance variant, or piece.
+              <strong>Exchanges are available for a flat charge of ₹{exchangeFee}</strong>, applicable for changes in size (e.g., 50ml to 100ml), fragrance variant, or piece.
             </li>
             <li>
-              <strong>The exchange process typically takes 10-12 business days</strong> from the date of reverse courier pickup to final delivery.
+              <strong>The exchange process typically takes {exchangeDays}</strong> from the date of reverse courier pickup to final delivery.
             </li>
             <li>
               <strong>Exchanges are subject to live stock availability.</strong> If the desired fragrance or flacon is unavailable or out of stock, store credit will be issued instead.
@@ -215,17 +222,17 @@ export const RefundPolicyPage: React.FC = () => {
             <h3 className="font-serif text-lg text-black font-medium">
               Need Assistance with a Return or Exchange?
             </h3>
-            <p className="text-xs text-neutral-600 font-light">
-              Reach our customer support concierge via WhatsApp: <strong>+91 9345526905</strong>
-            </p>
-          </div>
-          <div className="flex items-center space-x-3 flex-shrink-0">
-            <a
-              href="https://wa.me/919345526905?text=Hi%20Aleez%20Perfumes%2C%20I%20would%20like%20to%20request%20assistance%20regarding%20a%20return%20or%20exchange."
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-5 py-2.5 bg-black hover:bg-neutral-800 text-white text-xs uppercase tracking-wider font-bold rounded-lg transition-colors flex items-center space-x-1.5 shadow-sm"
-            >
+              <p className="text-xs text-neutral-600 font-light">
+                Reach our customer support concierge via WhatsApp: <strong>{phoneDisplay}</strong>
+              </p>
+            </div>
+            <div className="flex items-center space-x-3 flex-shrink-0">
+              <a
+                href={getWhatsAppUrl(`Assistance regarding a return or exchange (${brandName})`)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-5 py-2.5 bg-black hover:bg-neutral-800 text-white text-xs uppercase tracking-wider font-bold rounded-lg transition-colors flex items-center space-x-1.5 shadow-sm"
+              >
               <MessageSquare className="w-4 h-4 fill-white" aria-hidden="true" />
               <span>WhatsApp Support</span>
             </a>

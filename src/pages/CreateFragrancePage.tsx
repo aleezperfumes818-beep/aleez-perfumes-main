@@ -58,7 +58,7 @@ const BOTTLE_STYLES = [
 
 export const CreateFragrancePage: React.FC = () => {
   const { addToCart, setIsCartOpen } = useCart();
-  const { formatPrice } = useSettings();
+  const { formatPrice, settings } = useSettings();
 
   // Builder States
   const [selectedBottle, setSelectedBottle] = useState(BOTTLE_STYLES[0]);
@@ -70,8 +70,10 @@ export const CreateFragrancePage: React.FC = () => {
   const [isAdding, setIsAdding] = useState(false);
   const [justAdded, setJustAdded] = useState(false);
 
-  // Pricing calculation
-  const price = selectedVolume === '50ml' ? 2499 : 3499;
+  // Pricing calculation (configurable in Admin -> Pages & Policies)
+  const price50 = settings.custom_scent_price_50ml || 2499;
+  const price100 = settings.custom_scent_price_100ml || 3499;
+  const price = selectedVolume === '50ml' ? price50 : price100;
 
   const toggleNote = (name: string, layer: 'top' | 'heart' | 'base') => {
     if (layer === 'top') {
@@ -157,7 +159,8 @@ export const CreateFragrancePage: React.FC = () => {
 
 Could your master perfumer advise on this olfactory pyramid harmony?`;
 
-    window.open(`https://wa.me/919345526905?text=${encodeURIComponent(text)}`, '_blank');
+    const cleanPhone = (settings.phone || '919345526905').replace(/[^0-9]/g, '');
+    window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`, '_blank');
   };
 
   return (
@@ -242,7 +245,7 @@ Could your master perfumer advise on this olfactory pyramid harmony?`;
                           : 'bg-white text-black border-neutral-300 hover:border-black'
                       }`}
                     >
-                      50 ml (₹2,499)
+                      50 ml ({formatPrice(price50)})
                     </button>
                     <button
                       onClick={() => setSelectedVolume('100ml')}
@@ -252,7 +255,7 @@ Could your master perfumer advise on this olfactory pyramid harmony?`;
                           : 'bg-white text-black border-neutral-300 hover:border-black'
                       }`}
                     >
-                      100 ml (₹3,499)
+                      100 ml ({formatPrice(price100)})
                     </button>
                   </div>
                 </div>

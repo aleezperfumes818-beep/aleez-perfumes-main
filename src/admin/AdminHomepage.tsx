@@ -30,10 +30,11 @@ import { HomepageContent, Product } from '../types';
 export const AdminHomepage: React.FC = () => {
   const [content, setContent] = useState<HomepageContent>(initialHomepageContent);
   const [products, setProducts] = useState<Product[]>([]);
-  const [activeTab, setActiveTab] = useState<'hero' | 'spotlight' | 'specialties' | 'bestsellers' | 'bespoke' | 'pillars'>('hero');
+  const [activeTab, setActiveTab] = useState<'hero' | 'spotlight' | 'specialties' | 'delights' | 'bestsellers' | 'bespoke' | 'pillars'>('hero');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [uploadingImage, setUploadingImage] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useState(false);
   const [bestsellerSearch, setBestsellerSearch] = useState('');
@@ -65,6 +66,7 @@ export const AdminHomepage: React.FC = () => {
     try {
       const updated = await dbService.saveHomepageContent(content);
       setContent(updated);
+      setHasUnsavedChanges(false);
       setSaved(true);
       setTimeout(() => setSaved(false), 3500);
     } catch (err) {
@@ -88,7 +90,21 @@ export const AdminHomepage: React.FC = () => {
     setUploadingImage(fieldKey);
     try {
       const uploadedUrl = await dbService.uploadImage(file);
-      if (cardIndex !== undefined) {
+      setHasUnsavedChanges(true);
+      if (fieldKey.startsWith('delight_') && cardIndex !== undefined) {
+        setContent((prev) => {
+          const currentCards = prev.scented_delights?.cards || initialHomepageContent.scented_delights!.cards;
+          const updatedCards = [...currentCards];
+          updatedCards[cardIndex] = { ...updatedCards[cardIndex], image_url: uploadedUrl };
+          return {
+            ...prev,
+            scented_delights: {
+              ...(prev.scented_delights || initialHomepageContent.scented_delights!),
+              cards: updatedCards,
+            },
+          };
+        });
+      } else if (cardIndex !== undefined) {
         // Specialty card image
         setContent((prev) => {
           const updatedCards = [...prev.specialties.cards];
@@ -310,10 +326,11 @@ export const AdminHomepage: React.FC = () => {
         {[
           { id: 'hero', label: '1. Hero Banner', icon: Sparkles },
           { id: 'spotlight', label: '2. Weekly Spotlight', icon: Flame },
-          { id: 'specialties', label: '3. Specialties (4 Cards)', icon: Layers },
-          { id: 'bestsellers', label: '4. Bestsellers Carousel', icon: Layers },
-          { id: 'bespoke', label: '5. Custom Fragrance Studio', icon: Compass },
-          { id: 'pillars', label: '6. Trust Pillars & Newsletter', icon: ShieldCheck },
+          { id: 'bestsellers', label: '3. Bestsellers Carousel', icon: Layers },
+          { id: 'delights', label: '4. Scented Delights & Tiles', icon: ImageIcon },
+          { id: 'specialties', label: '5. Extra 4 Photo Cards', icon: Layers },
+          { id: 'bespoke', label: '6. Custom Studio Banner', icon: Compass },
+          { id: 'pillars', label: '7. Trust Badges & Newsletter', icon: ShieldCheck },
         ].map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -334,7 +351,11 @@ export const AdminHomepage: React.FC = () => {
         })}
       </div>
 
-      <form onSubmit={(e) => { e.preventDefault(); handleSave(); }} className="space-y-6">
+      <form
+        onSubmit={(e) => { e.preventDefault(); handleSave(); }}
+        onChange={() => setHasUnsavedChanges(true)}
+        className="space-y-6"
+      >
         {/* ========================================================================= */}
         {/* TAB 1: HERO BANNER SECTION                                                */}
         {/* ========================================================================= */}
@@ -570,6 +591,35 @@ export const AdminHomepage: React.FC = () => {
                   )}
                 </div>
               </div>
+
+              {/* Hero 3 Trust Row Badges */}
+              <div className="pt-4 border-t border-neutral-200 space-y-3">
+                <label className="block text-xs uppercase tracking-wider text-neutral-700 font-medium">
+                  Hero Bottom Trust Row (3 Short Highlights)
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {[0, 1, 2].map((idx) => {
+                    const currentBadges = content.hero.trust_badges || ['100% Pure Oils', 'Extrait Strength', 'Express Delivery'];
+                    return (
+                      <input
+                        key={idx}
+                        type="text"
+                        value={currentBadges[idx] || ''}
+                        onChange={(e) => {
+                          const updatedBadges = [...currentBadges];
+                          updatedBadges[idx] = e.target.value;
+                          setContent((prev) => ({
+                            ...prev,
+                            hero: { ...prev.hero, trust_badges: updatedBadges },
+                          }));
+                        }}
+                        placeholder={`Highlight #${idx + 1}`}
+                        className="w-full bg-neutral-50 border border-neutral-200 rounded-sm px-3 py-2 text-xs text-black focus:outline-none focus:border-black"
+                      />
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -762,14 +812,17 @@ export const AdminHomepage: React.FC = () => {
                   <label className="block text-[11px] text-neutral-600 mb-1 font-medium">Sale Price (₹)</label>
                   <input
                     type="number"
-                    value={content.spotlight.custom_sale_price || ''}
+                    value={content.spotlight.custom_sale_price ?? ''}
                     onChange={(e) =>
                       setContent((prev) => ({
                         ...prev,
-                        spotlight: { ...prev.spotlight, custom_sale_price: Number(e.target.value) || 0 },
+                        spotlight: {
+                          ...prev.spotlight,
+                          custom_sale_price: e.target.value ? Number(e.target.value) : null,
+                        },
                       }))
                     }
-                    placeholder="1499"
+                    placeholder="Optional (leave blank for no discount)"
                     className="w-full bg-neutral-50 border border-neutral-200 rounded-sm px-3.5 py-2 text-xs text-black focus:outline-none focus:border-black"
                   />
                 </div>
@@ -963,7 +1016,256 @@ export const AdminHomepage: React.FC = () => {
         )}
 
         {/* ========================================================================= */}
-        {/* TAB 3: ATELIER SPECIALTIES (4 Cards)                                      */}
+        {/* TAB 4: SCENTED DELIGHTS TRIO & HANDPICKED TILES                           */}
+        {/* ========================================================================= */}
+        {activeTab === 'delights' && (
+          <div className="space-y-8">
+            {/* Scented Delights 3-Card Showcase (Body Creams, Candles, Bakhoor) */}
+            <div className="bg-white border border-neutral-200 rounded-sm p-6 sm:p-8 space-y-6 shadow-sm">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-neutral-200 gap-3">
+                <div>
+                  <h2 className="font-serif text-lg text-black font-medium">Scented Delights (Trio Showcase)</h2>
+                  <p className="text-xs text-neutral-500 font-light mt-0.5">
+                    Edit the 3 featured cards (Body Creams, Candles, Bakhoor), upload fresh photos, or change titles &amp; links.
+                  </p>
+                </div>
+
+                <label className="flex items-center space-x-2 cursor-pointer bg-neutral-50 border border-neutral-200 px-3 py-1.5 rounded-sm">
+                  <input
+                    type="checkbox"
+                    checked={content.scented_delights?.enabled !== false}
+                    onChange={(e) =>
+                      setContent((prev) => ({
+                        ...prev,
+                        scented_delights: {
+                          ...(prev.scented_delights || initialHomepageContent.scented_delights!),
+                          enabled: e.target.checked,
+                        },
+                      }))
+                    }
+                    className="rounded text-black focus:ring-black w-4 h-4"
+                  />
+                  <span className="text-xs uppercase tracking-wider font-semibold text-black">
+                    Section Visible
+                  </span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs uppercase tracking-wider text-neutral-700 mb-1 font-medium">
+                    Section Title
+                  </label>
+                  <input
+                    type="text"
+                    value={content.scented_delights?.title ?? 'Scented Delights'}
+                    onChange={(e) =>
+                      setContent((prev) => ({
+                        ...prev,
+                        scented_delights: {
+                          ...(prev.scented_delights || initialHomepageContent.scented_delights!),
+                          title: e.target.value,
+                        },
+                      }))
+                    }
+                    className="w-full bg-neutral-50 border border-neutral-200 rounded-sm px-3.5 py-2.5 text-xs text-black focus:outline-none focus:border-black"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs uppercase tracking-wider text-neutral-700 mb-1 font-medium">
+                    Section Subtitle
+                  </label>
+                  <input
+                    type="text"
+                    value={content.scented_delights?.subtitle ?? 'A Trio of Luxurious Fragrances'}
+                    onChange={(e) =>
+                      setContent((prev) => ({
+                        ...prev,
+                        scented_delights: {
+                          ...(prev.scented_delights || initialHomepageContent.scented_delights!),
+                          subtitle: e.target.value,
+                        },
+                      }))
+                    }
+                    className="w-full bg-neutral-50 border border-neutral-200 rounded-sm px-3.5 py-2.5 text-xs text-black focus:outline-none focus:border-black"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-5 pt-2">
+                {(content.scented_delights?.cards || initialHomepageContent.scented_delights!.cards).map((card, idx) => (
+                  <div key={card.id || idx} className="p-4 bg-neutral-50 border border-neutral-200 rounded-sm space-y-3">
+                    <div className="flex items-center justify-between border-b border-neutral-200 pb-2">
+                      <span className="font-mono text-xs font-bold text-black uppercase">Card #{idx + 1}</span>
+                      <div className="relative inline-flex items-center">
+                        <button
+                          type="button"
+                          disabled={uploadingImage === `delight_${idx}`}
+                          className="px-2.5 py-1 text-[11px] bg-white border border-neutral-300 hover:border-black text-black rounded-sm flex items-center space-x-1 font-medium"
+                        >
+                          <Upload className="w-3 h-3" />
+                          <span>{uploadingImage === `delight_${idx}` ? 'Uploading...' : 'Change Photo'}</span>
+                        </button>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          disabled={uploadingImage === `delight_${idx}`}
+                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                          onChange={(e) => handleImageUpload(e, `delight_${idx}`, idx)}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="aspect-[16/10] rounded overflow-hidden bg-white border border-neutral-200">
+                      <img src={card.image_url} alt={card.title} className="w-full h-full object-cover" />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] text-neutral-600 mb-1 font-medium">Card Title</label>
+                      <input
+                        type="text"
+                        value={card.title}
+                        onChange={(e) => {
+                          const currentCards = [...(content.scented_delights?.cards || initialHomepageContent.scented_delights!.cards)];
+                          currentCards[idx] = { ...currentCards[idx], title: e.target.value };
+                          setContent((prev) => ({
+                            ...prev,
+                            scented_delights: {
+                              ...(prev.scented_delights || initialHomepageContent.scented_delights!),
+                              cards: currentCards,
+                            },
+                          }));
+                        }}
+                        className="w-full bg-white border border-neutral-200 rounded-sm px-2.5 py-1.5 text-xs text-black focus:outline-none focus:border-black"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] text-neutral-600 mb-1 font-medium">Click Destination Link</label>
+                      <input
+                        type="text"
+                        value={card.link}
+                        onChange={(e) => {
+                          const currentCards = [...(content.scented_delights?.cards || initialHomepageContent.scented_delights!.cards)];
+                          currentCards[idx] = { ...currentCards[idx], link: e.target.value };
+                          setContent((prev) => ({
+                            ...prev,
+                            scented_delights: {
+                              ...(prev.scented_delights || initialHomepageContent.scented_delights!),
+                              cards: currentCards,
+                            },
+                          }));
+                        }}
+                        className="w-full bg-white border border-neutral-200 rounded-sm px-2.5 py-1.5 text-xs text-black font-mono focus:outline-none focus:border-black"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Handpicked 4 Category Squircle Tiles */}
+            <div className="bg-white border border-neutral-200 rounded-sm p-6 sm:p-8 space-y-6 shadow-sm">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-neutral-200 gap-3">
+                <div>
+                  <h2 className="font-serif text-lg text-black font-medium">Handpicked Specialties (4 Quick Tiles)</h2>
+                  <p className="text-xs text-neutral-500 font-light mt-0.5">
+                    The 4 rounded quick-navigation tiles (Best Sellers, Perfumes, Perfume Oils, New Arrivals).
+                  </p>
+                </div>
+
+                <label className="flex items-center space-x-2 cursor-pointer bg-neutral-50 border border-neutral-200 px-3 py-1.5 rounded-sm">
+                  <input
+                    type="checkbox"
+                    checked={content.masterclass_squircles?.enabled !== false}
+                    onChange={(e) =>
+                      setContent((prev) => ({
+                        ...prev,
+                        masterclass_squircles: {
+                          ...(prev.masterclass_squircles || initialHomepageContent.masterclass_squircles!),
+                          enabled: e.target.checked,
+                        },
+                      }))
+                    }
+                    className="rounded text-black focus:ring-black w-4 h-4"
+                  />
+                  <span className="text-xs uppercase tracking-wider font-semibold text-black">
+                    Section Visible
+                  </span>
+                </label>
+              </div>
+
+              <div>
+                <label className="block text-xs uppercase tracking-wider text-neutral-700 mb-1 font-medium">
+                  Section Heading Label
+                </label>
+                <input
+                  type="text"
+                  value={content.masterclass_squircles?.title ?? 'Our True Masterclass Into Handpicked Specialties'}
+                  onChange={(e) =>
+                    setContent((prev) => ({
+                      ...prev,
+                      masterclass_squircles: {
+                        ...(prev.masterclass_squircles || initialHomepageContent.masterclass_squircles!),
+                        title: e.target.value,
+                      },
+                    }))
+                  }
+                  className="w-full bg-neutral-50 border border-neutral-200 rounded-sm px-3.5 py-2.5 text-xs text-black focus:outline-none focus:border-black"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {(content.masterclass_squircles?.cards || initialHomepageContent.masterclass_squircles!.cards).map((sq, idx) => (
+                  <div key={sq.id || idx} className="p-3.5 bg-neutral-50 border border-neutral-200 rounded-sm space-y-2.5">
+                    <span className="font-mono text-[10px] uppercase font-bold text-neutral-500">Tile #{idx + 1}</span>
+                    <div>
+                      <label className="block text-[11px] text-neutral-600 mb-1">Tile Label</label>
+                      <input
+                        type="text"
+                        value={sq.title}
+                        onChange={(e) => {
+                          const currentCards = [...(content.masterclass_squircles?.cards || initialHomepageContent.masterclass_squircles!.cards)];
+                          currentCards[idx] = { ...currentCards[idx], title: e.target.value };
+                          setContent((prev) => ({
+                            ...prev,
+                            masterclass_squircles: {
+                              ...(prev.masterclass_squircles || initialHomepageContent.masterclass_squircles!),
+                              cards: currentCards,
+                            },
+                          }));
+                        }}
+                        className="w-full bg-white border border-neutral-200 rounded-sm px-2.5 py-1.5 text-xs text-black focus:outline-none focus:border-black"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-neutral-600 mb-1">Destination Link</label>
+                      <input
+                        type="text"
+                        value={sq.link}
+                        onChange={(e) => {
+                          const currentCards = [...(content.masterclass_squircles?.cards || initialHomepageContent.masterclass_squircles!.cards)];
+                          currentCards[idx] = { ...currentCards[idx], link: e.target.value };
+                          setContent((prev) => ({
+                            ...prev,
+                            masterclass_squircles: {
+                              ...(prev.masterclass_squircles || initialHomepageContent.masterclass_squircles!),
+                              cards: currentCards,
+                            },
+                          }));
+                        }}
+                        className="w-full bg-white border border-neutral-200 rounded-sm px-2.5 py-1.5 text-xs text-black font-mono focus:outline-none focus:border-black"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ========================================================================= */}
+        {/* TAB 5: ATELIER SPECIALTIES (4 Cards)                                      */}
         {/* ========================================================================= */}
         {activeTab === 'specialties' && (
           <div className="bg-white border border-neutral-200 rounded-sm p-6 sm:p-8 space-y-6 shadow-sm">
@@ -1583,6 +1885,31 @@ export const AdminHomepage: React.FC = () => {
                 />
               </div>
             </div>
+
+            <div className="pt-2 border-t border-neutral-200">
+              <label className="block text-xs uppercase tracking-wider text-neutral-700 mb-1 font-medium">
+                Quick-Pick Scent Note Chips (Comma-Separated)
+              </label>
+              <input
+                type="text"
+                value={(content.bespoke_studio.notes || initialHomepageContent.bespoke_studio.notes || []).join(', ')}
+                onChange={(e) => {
+                  const arr = e.target.value
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                  setContent((prev) => ({
+                    ...prev,
+                    bespoke_studio: { ...prev.bespoke_studio, notes: arr },
+                  }));
+                }}
+                placeholder="Rich Oud & Amber, Calabrian Bergamot & Citrus, Bulgarian Damask Rose"
+                className="w-full bg-neutral-50 border border-neutral-200 rounded-sm px-3.5 py-2.5 text-xs text-black focus:outline-none focus:border-black"
+              />
+              <p className="text-[11px] text-neutral-500 mt-1">
+                Visitors can tap these quick scent notes before clicking "Consult on WhatsApp".
+              </p>
+            </div>
           </div>
         )}
 
@@ -1646,7 +1973,7 @@ export const AdminHomepage: React.FC = () => {
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs uppercase tracking-wider text-neutral-700 mb-1 font-medium">
                     Heading Title
@@ -1680,21 +2007,48 @@ export const AdminHomepage: React.FC = () => {
                     className="w-full bg-neutral-50 border border-neutral-200 rounded-sm px-3.5 py-2.5 text-xs text-black focus:outline-none focus:border-black"
                   />
                 </div>
+
+                <div>
+                  <label className="block text-xs uppercase tracking-wider text-neutral-700 mb-1 font-medium">
+                    Button Text
+                  </label>
+                  <input
+                    type="text"
+                    value={content.newsletter.button_text || 'Subscribe'}
+                    onChange={(e) =>
+                      setContent((prev) => ({
+                        ...prev,
+                        newsletter: { ...prev.newsletter, button_text: e.target.value },
+                      }))
+                    }
+                    className="w-full bg-neutral-50 border border-neutral-200 rounded-sm px-3.5 py-2.5 text-xs text-black focus:outline-none focus:border-black"
+                  />
+                </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* Bottom Save Bar */}
-        <div className="flex items-center justify-between pt-4 border-t border-neutral-200">
-          <span className="text-[11px] text-neutral-500 font-light">
-            Remember to click "Publish Changes" to push your edits to Supabase and live visitors.
+        {/* Bottom Sticky Save Bar */}
+        <div className={`sticky bottom-4 z-20 flex items-center justify-between p-4 rounded-sm border shadow-lg transition-all ${
+          hasUnsavedChanges
+            ? 'bg-neutral-900 text-white border-black'
+            : 'bg-white text-neutral-600 border-neutral-200'
+        }`}>
+          <span className="text-[11px] font-light">
+            {hasUnsavedChanges
+              ? 'You have unsaved edits on this page. Click "Publish Changes" to make them live.'
+              : 'All homepage sections are synced. Edit any tab above and click Publish Changes.'}
           </span>
 
           <button
             type="submit"
             disabled={saving}
-            className="px-6 py-3 bg-black hover:bg-neutral-800 text-white rounded-sm text-xs uppercase tracking-widest font-semibold flex items-center space-x-2 transition-all shadow-sm disabled:opacity-50"
+            className={`px-6 py-2.5 rounded-sm text-xs uppercase tracking-widest font-semibold flex items-center space-x-2 transition-all shadow-sm disabled:opacity-50 ${
+              hasUnsavedChanges
+                ? 'bg-white text-black hover:bg-neutral-200'
+                : 'bg-black text-white hover:bg-neutral-800'
+            }`}
           >
             {saving ? (
               <>

@@ -1,7 +1,18 @@
 import React from 'react';
 import { Truck, Clock, Package } from 'lucide-react';
+import { useSettings } from '../context/SettingsContext';
 
 export const ShippingPolicyPage: React.FC = () => {
+  const { settings } = useSettings();
+  const dispatchHours = settings.shipping_dispatch_hours || '24-48 hours';
+  const transitDays = settings.shipping_transit_days || '2-4 business days';
+  const shippingSummary =
+    settings.shipping_fee_type === 'free'
+      ? 'Complimentary express courier shipping across India on all orders via Delhivery & Blue Dart.'
+      : settings.shipping_fee_type === 'flat'
+      ? `Flat ₹${settings.standard_shipping_fee || 49} Pan-India express shipping via Delhivery & Blue Dart. Free shipping available via coupon code.`
+      : 'Calculated dynamic surface shipping via Delhivery & Blue Dart. Free shipping available via coupon code.';
+
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-12 space-y-10 text-black">
       <div className="border-b border-neutral-200 pb-6">
@@ -18,15 +29,13 @@ export const ShippingPolicyPage: React.FC = () => {
         <div className="p-5 rounded-xl bg-white border border-neutral-200 space-y-2 shadow-sm">
           <Truck className="w-5 h-5 text-black" />
           <h3 className="font-medium text-black text-sm">Pan-India Express Logistics</h3>
-          <p className="text-xs text-neutral-600 font-light">
-            Calculated dynamic surface shipping via Delhivery &amp; Blue Dart. Free shipping available via coupon code.
-          </p>
+          <p className="text-xs text-neutral-600 font-light">{shippingSummary}</p>
         </div>
         <div className="p-5 rounded-xl bg-white border border-neutral-200 space-y-2 shadow-sm">
           <Clock className="w-5 h-5 text-black" />
           <h3 className="font-medium text-black text-sm">Transit Timelines</h3>
           <p className="text-xs text-neutral-600 font-light">
-            Orders are typically dispatched within 24-48 hours. Metro deliveries arrive in 2-4 business days.
+            Orders are typically dispatched within {dispatchHours}. Metro deliveries arrive in {transitDays}.
           </p>
         </div>
         <div className="p-5 rounded-xl bg-white border border-neutral-200 space-y-2 shadow-sm">

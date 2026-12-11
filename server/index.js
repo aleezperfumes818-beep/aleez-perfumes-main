@@ -196,6 +196,24 @@ app.post('/api/razorpay/create-order', orderLimiter, async (req, res) => {
     };
 
     // SERVER-SIDE PRICE & STOCK VALIDATION (Never trust prices sent from frontend)
+    // Pre-fetch dynamic store settings (custom scent pricing & live coupons)
+    let storeGeneralSettings = null;
+    let storeCouponsList = null;
+    if (supabase) {
+      try {
+        const { data: settingsRows } = await supabase
+          .from('store_settings')
+          .select('key, value')
+          .in('key', ['general', 'coupons']);
+        if (Array.isArray(settingsRows)) {
+          for (const row of settingsRows) {
+            if (row.key === 'general') storeGeneralSettings = row.value;
+            if (row.key === 'coupons' && Array.isArray(row.value)) storeCouponsList = row.value;
+          }
+        }
+      } catch (e) {}
+    }
+
     let validatedSubtotal = 0;
     const validatedItems = [];
 
@@ -207,7 +225,9 @@ app.post('/api/razorpay/create-order', orderLimiter, async (req, res) => {
 
       if (isCustomFragrance) {
         const is100ml = item.selected_size === '100ml' || item.size === '100ml' || item.volume_ml === 100;
-        const customPrice = is100ml ? 3499 : 2499;
+        const p50Custom = Number(storeGeneralSettings?.custom_scent_price_50ml) || 2499;
+        const p100Custom = Number(storeGeneralSettings?.custom_scent_price_100ml) || 3499;
+        const customPrice = is100ml ? p100Custom : p50Custom;
         const requestedQty = Math.max(1, parseInt(item.quantity, 10) || 1);
         const itemTotal = customPrice * requestedQty;
         validatedSubtotal += itemTotal;
@@ -336,8 +356,9 @@ app.post('/api/razorpay/create-order', orderLimiter, async (req, res) => {
       });
     }
 
-    // Coupon and Discount Validation
+    // Coupon and Discount Validation (Synced with Supabase store_settings coupons)
     let validatedDiscount = 0;
+    let isFreeShipping = false;
     const cleanCouponCode =
       typeof couponCode === 'string' && couponCode.trim()
         ? sanitizeText(couponCode.trim().toUpperCase(), 30)
@@ -345,7 +366,25 @@ app.post('/api/razorpay/create-order', orderLimiter, async (req, res) => {
 
     if (cleanCouponCode) {
       const claimedDiscount = Math.max(0, parseInt(discountAmount, 10) || 0);
-      if (cleanCouponCode === 'ALEEZ10') {
+      const dbCoupon = Array.isArray(storeCouponsList)
+        ? storeCouponsList.find((c) => c && c.code && c.code.toUpperCase() === cleanCouponCode)
+        : null;
+
+      if (dbCoupon) {
+        const notExpired = !dbCoupon.expires_at || new Date(dbCoupon.expires_at).getTime() >= Date.now();
+        const meetsMinSpend = !dbCoupon.min_order_amount || validatedSubtotal >= Number(dbCoupon.min_order_amount);
+        if (dbCoupon.is_active !== false && notExpired && meetsMinSpend) {
+          if (dbCoupon.discount_type === 'free_shipping') {
+            isFreeShipping = true;
+          } else if (dbCoupon.discount_type === 'percentage') {
+            validatedDiscount = Math.round((validatedSubtotal * Number(dbCoupon.discount_value || 0)) / 100);
+          } else if (dbCoupon.discount_type === 'fixed') {
+            validatedDiscount = Math.min(validatedSubtotal, Number(dbCoupon.discount_value || 0));
+          }
+        }
+      } else if (cleanCouponCode === 'FREESHIP') {
+        isFreeShipping = true;
+      } else if (cleanCouponCode === 'ALEEZ10') {
         validatedDiscount = Math.round((validatedSubtotal * 10) / 100);
       } else if (cleanCouponCode === 'ROYAL20') {
         validatedDiscount = Math.round((validatedSubtotal * 20) / 100);
@@ -354,7 +393,6 @@ app.post('/api/razorpay/create-order', orderLimiter, async (req, res) => {
       } else if (cleanCouponCode === 'FIRSTORDER') {
         validatedDiscount = Math.round((validatedSubtotal * 15) / 100);
       } else if (cleanCouponCode.startsWith('CREDIT') || cleanCouponCode.includes('STORE') || cleanCouponCode.includes('RETURN')) {
-        // Store credit private codes can offset up to 100% of product subtotal
         validatedDiscount = Math.min(claimedDiscount, validatedSubtotal);
       } else if (claimedDiscount > 0 && claimedDiscount <= validatedSubtotal) {
         validatedDiscount = Math.min(claimedDiscount, validatedSubtotal);
@@ -363,7 +401,6 @@ app.post('/api/razorpay/create-order', orderLimiter, async (req, res) => {
 
     // Shipping fee calculation (supports Free Shipping, Flat rate, and live Shiprocket rate)
     const claimedShipping = Number(req.body.shippingCharge) || 0;
-    const isFreeShipping = cleanCouponCode === 'FREESHIP';
     const shippingCharge = isFreeShipping ? 0 : (claimedShipping > 0 && claimedShipping <= 350 ? claimedShipping : 0);
     const finalTotal = Math.max(0, validatedSubtotal - validatedDiscount) + shippingCharge;
     const orderNumber = `ALZ-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
@@ -1243,6 +1280,154 @@ app.post('/api/admin/homepage', adminLimiter, requireAdmin, async (req, res) => 
   }
 });
 
+// --- 7B. ADMIN SETTINGS, COUPONS & SUBSCRIBERS MANAGEMENT ---
+app.post('/api/admin/settings', adminLimiter, requireAdmin, async (req, res) => {
+  try {
+    const { settings } = req.body;
+    if (!settings) {
+      return res.status(400).json({ error: 'Settings payload is required.' });
+    }
+    if (supabase) {
+      const { data, error } = await supabase
+        .from('store_settings')
+        .upsert({ key: 'general', value: settings })
+        .select('*')
+        .single();
+      if (error) return res.status(500).json({ error: error.message });
+      return res.json({ success: true, settings: data?.value || settings });
+    }
+    return res.json({ success: true, settings });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/coupons', async (req, res) => {
+  try {
+    if (supabase) {
+      const { data, error } = await supabase
+        .from('store_settings')
+        .select('value')
+        .eq('key', 'coupons')
+        .maybeSingle();
+      if (!error && Array.isArray(data?.value)) {
+        const publicCoupons = data.value.filter(
+          (c) => c && c.is_active !== false && c.visibility !== 'private'
+        );
+        return res.json({ success: true, coupons: publicCoupons });
+      }
+    }
+    return res.json({ success: true, coupons: null });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/coupons/validate', async (req, res) => {
+  try {
+    const rawCode = String(req.body?.code || '').trim().toUpperCase();
+    const subtotal = Number(req.body?.subtotal) || 0;
+    if (!rawCode) {
+      return res.status(400).json({ valid: false, error: 'Please enter a coupon code.' });
+    }
+    if (supabase) {
+      const { data, error } = await supabase
+        .from('store_settings')
+        .select('value')
+        .eq('key', 'coupons')
+        .maybeSingle();
+      if (!error && Array.isArray(data?.value)) {
+        const match = data.value.find((c) => c && c.code && c.code.toUpperCase() === rawCode);
+        if (!match) {
+          return res.json({ valid: false, error: 'Invalid coupon or store credit code. Please verify and try again.' });
+        }
+        if (match.is_active === false) {
+          return res.json({ valid: false, error: `Coupon "${match.code}" is currently deactivated or already utilized.` });
+        }
+        if (match.expires_at && new Date(match.expires_at).getTime() < Date.now()) {
+          return res.json({ valid: false, error: `Store credit code "${match.code}" has expired.` });
+        }
+        if (match.min_order_amount && subtotal < Number(match.min_order_amount)) {
+          return res.json({
+            valid: false,
+            error: `Coupon "${match.code}" requires a minimum order value of ₹${Number(match.min_order_amount).toLocaleString('en-IN')}.`,
+          });
+        }
+        return res.json({
+          valid: true,
+          coupon: {
+            id: match.id,
+            code: match.code,
+            discount_type: match.discount_type,
+            discount_value: match.discount_value,
+            min_order_amount: match.min_order_amount,
+            description: match.description,
+            visibility: match.visibility,
+            expires_at: match.expires_at,
+          },
+        });
+      }
+    }
+    return res.json({ valid: false, notConfigured: true });
+  } catch (err) {
+    return res.status(500).json({ valid: false, error: err.message });
+  }
+});
+
+app.get('/api/admin/coupons', adminLimiter, requireAdmin, async (req, res) => {
+  try {
+    if (supabase) {
+      const { data, error } = await supabase
+        .from('store_settings')
+        .select('value')
+        .eq('key', 'coupons')
+        .maybeSingle();
+      if (!error && Array.isArray(data?.value)) {
+        return res.json({ success: true, coupons: data.value });
+      }
+    }
+    return res.json({ success: true, coupons: null });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/coupons', adminLimiter, requireAdmin, async (req, res) => {
+  try {
+    const { coupons } = req.body;
+    if (!Array.isArray(coupons)) {
+      return res.status(400).json({ error: 'Coupons array is required.' });
+    }
+    if (supabase) {
+      const { error } = await supabase
+        .from('store_settings')
+        .upsert({ key: 'coupons', value: coupons });
+      if (error) return res.status(500).json({ error: error.message });
+    }
+    return res.json({ success: true, coupons });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/admin/subscribers', adminLimiter, requireAdmin, async (req, res) => {
+  try {
+    if (supabase) {
+      const { data, error } = await supabase
+        .from('store_settings')
+        .select('value')
+        .eq('key', 'subscribers')
+        .maybeSingle();
+      if (!error && Array.isArray(data?.value)) {
+        return res.json({ success: true, subscribers: data.value });
+      }
+    }
+    return res.json({ success: true, subscribers: [] });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 // --- 7. SHIPROCKET LOGISTICS & DELIVERY APIS ---
 
 // Test Shiprocket API Connection
@@ -1281,11 +1466,18 @@ app.get('/api/shipping/calculate-rates', async (req, res) => {
         .eq('key', 'general')
         .maybeSingle();
 
-      if (generalSettings?.value?.shiprocket) {
-        credentials = generalSettings.value.shiprocket;
+      const val = generalSettings?.value || {};
+      if (val.shiprocket_email || val.shiprocket_password) {
+        credentials = {
+          email: val.shiprocket_email,
+          password: val.shiprocket_password,
+        };
+      } else if (val.shiprocket) {
+        credentials = val.shiprocket;
       }
-      if (generalSettings?.value?.pickup_pincode) {
-        pickupPincode = generalSettings.value.pickup_pincode;
+
+      if (val.shiprocket_pickup_pincode || val.pickup_pincode) {
+        pickupPincode = val.shiprocket_pickup_pincode || val.pickup_pincode;
       }
     }
 
