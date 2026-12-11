@@ -795,6 +795,14 @@ export const dbService = {
           ...(raw?.scented_delights || {}),
           cards: raw?.scented_delights?.cards || initialHomepageContent.scented_delights!.cards,
         },
+        signature_fragrances: {
+          ...initialHomepageContent.signature_fragrances!,
+          ...(raw?.signature_fragrances || {}),
+          hotspots: raw?.signature_fragrances?.hotspots || initialHomepageContent.signature_fragrances!.hotspots,
+          carousel_product_ids:
+            raw?.signature_fragrances?.carousel_product_ids ||
+            initialHomepageContent.signature_fragrances!.carousel_product_ids,
+        },
         bestsellers_section: { ...initialHomepageContent.bestsellers_section, ...(raw?.bestsellers_section || {}) },
         bespoke_studio: {
           ...initialHomepageContent.bespoke_studio,
@@ -855,6 +863,19 @@ export const dbService = {
         ...(current.scented_delights || {}),
         ...(content.scented_delights || {}),
         cards: content.scented_delights?.cards || current.scented_delights?.cards || initialHomepageContent.scented_delights!.cards,
+      },
+      signature_fragrances: {
+        ...initialHomepageContent.signature_fragrances!,
+        ...(current.signature_fragrances || {}),
+        ...(content.signature_fragrances || {}),
+        hotspots:
+          content.signature_fragrances?.hotspots ||
+          current.signature_fragrances?.hotspots ||
+          initialHomepageContent.signature_fragrances!.hotspots,
+        carousel_product_ids:
+          content.signature_fragrances?.carousel_product_ids ||
+          current.signature_fragrances?.carousel_product_ids ||
+          initialHomepageContent.signature_fragrances!.carousel_product_ids,
       },
       bestsellers_section: { ...initialHomepageContent.bestsellers_section, ...current.bestsellers_section, ...(content.bestsellers_section || {}) },
       bespoke_studio: { ...initialHomepageContent.bespoke_studio, ...current.bespoke_studio, ...(content.bespoke_studio || {}) },

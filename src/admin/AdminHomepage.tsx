@@ -30,7 +30,7 @@ import { HomepageContent, Product } from '../types';
 export const AdminHomepage: React.FC = () => {
   const [content, setContent] = useState<HomepageContent>(initialHomepageContent);
   const [products, setProducts] = useState<Product[]>([]);
-  const [activeTab, setActiveTab] = useState<'hero' | 'spotlight' | 'specialties' | 'delights' | 'bestsellers' | 'bespoke' | 'pillars'>('hero');
+  const [activeTab, setActiveTab] = useState<'hero' | 'spotlight' | 'signature' | 'specialties' | 'delights' | 'bestsellers' | 'bespoke' | 'pillars'>('hero');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -39,6 +39,8 @@ export const AdminHomepage: React.FC = () => {
   const [previewMode, setPreviewMode] = useState(false);
   const [bestsellerSearch, setBestsellerSearch] = useState('');
   const [togglingBestsellerId, setTogglingBestsellerId] = useState<string | null>(null);
+  const [selectedHotspotAdminIdx, setSelectedHotspotAdminIdx] = useState<number>(0);
+  const [signatureSearch, setSignatureSearch] = useState('');
 
   useEffect(() => {
     const loadData = async () => {
@@ -123,6 +125,14 @@ export const AdminHomepage: React.FC = () => {
         setContent((prev) => ({
           ...prev,
           spotlight: { ...prev.spotlight, custom_image_url: uploadedUrl },
+        }));
+      } else if (fieldKey === 'signature_banner') {
+        setContent((prev) => ({
+          ...prev,
+          signature_fragrances: {
+            ...(prev.signature_fragrances || initialHomepageContent.signature_fragrances!),
+            banner_image_url: uploadedUrl,
+          },
         }));
       }
     } catch (err: any) {
@@ -326,11 +336,12 @@ export const AdminHomepage: React.FC = () => {
         {[
           { id: 'hero', label: '1. Hero Banner', icon: Sparkles },
           { id: 'spotlight', label: '2. Weekly Spotlight', icon: Flame },
-          { id: 'bestsellers', label: '3. Bestsellers Carousel', icon: Layers },
-          { id: 'delights', label: '4. Scented Delights & Tiles', icon: ImageIcon },
-          { id: 'specialties', label: '5. Extra 4 Photo Cards', icon: Layers },
-          { id: 'bespoke', label: '6. Custom Studio Banner', icon: Compass },
-          { id: 'pillars', label: '7. Trust Badges & Newsletter', icon: ShieldCheck },
+          { id: 'signature', label: '3. Signature Fragrances', icon: Star },
+          { id: 'bestsellers', label: '4. Bestsellers Carousel', icon: Layers },
+          { id: 'delights', label: '5. Scented Delights & Tiles', icon: ImageIcon },
+          { id: 'specialties', label: '6. Extra 4 Photo Cards', icon: Layers },
+          { id: 'bespoke', label: '7. Custom Studio Banner', icon: Compass },
+          { id: 'pillars', label: '8. Trust Badges & Newsletter', icon: ShieldCheck },
         ].map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -1014,6 +1025,402 @@ export const AdminHomepage: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* ========================================================================= */}
+        {/* TAB 3: SIGNATURE FRAGRANCES (CAROUSEL + SHOP-THE-LOOK HOTSPOTS)           */}
+        {/* ========================================================================= */}
+        {activeTab === 'signature' && (() => {
+          const sig = content.signature_fragrances || initialHomepageContent.signature_fragrances!;
+          const hotspots = sig.hotspots || [];
+          const selectedHotspot = hotspots[selectedHotspotAdminIdx] || hotspots[0];
+          const carouselIds = sig.carousel_product_ids || [];
+
+          const updateSig = (patch: Partial<NonNullable<HomepageContent['signature_fragrances']>>) => {
+            setHasUnsavedChanges(true);
+            setContent((prev) => ({
+              ...prev,
+              signature_fragrances: {
+                ...(prev.signature_fragrances || initialHomepageContent.signature_fragrances!),
+                ...patch,
+              },
+            }));
+          };
+
+          const handleBannerClickToPlace = (e: React.MouseEvent<HTMLDivElement>) => {
+            if (!hotspots.length) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            const x = Math.round(Math.max(2, Math.min(98, ((e.clientX - rect.left) / rect.width) * 100)));
+            const y = Math.round(Math.max(2, Math.min(98, ((e.clientY - rect.top) / rect.height) * 100)));
+            const targetIdx = Math.min(selectedHotspotAdminIdx, hotspots.length - 1);
+            const nextHotspots = [...hotspots];
+            nextHotspots[targetIdx] = { ...nextHotspots[targetIdx], x, y };
+            updateSig({ hotspots: nextHotspots });
+          };
+
+          const handleAddHotspot = () => {
+            const fallbackProd = products[hotspots.length % Math.max(1, products.length)] || products[0];
+            const newPin = {
+              id: `hs-${Date.now()}`,
+              product_id: fallbackProd?.id || '',
+              x: 50,
+              y: 50,
+            };
+            const next = [...hotspots, newPin];
+            updateSig({ hotspots: next });
+            setSelectedHotspotAdminIdx(next.length - 1);
+          };
+
+          const handleRemoveHotspot = (idx: number) => {
+            if (hotspots.length <= 1) return;
+            const next = hotspots.filter((_, i) => i !== idx);
+            updateSig({ hotspots: next });
+            setSelectedHotspotAdminIdx(Math.max(0, Math.min(idx, next.length - 1)));
+          };
+
+          const handleToggleCarouselProduct = (productId: string) => {
+            const exists = carouselIds.includes(productId);
+            const nextIds = exists
+              ? carouselIds.filter((id) => id !== productId)
+              : [...carouselIds, productId];
+            updateSig({ carousel_product_ids: nextIds });
+          };
+
+          return (
+            <div className="space-y-8">
+              {/* Top Section Settings */}
+              <div className="bg-white border border-neutral-200 rounded-sm p-6 sm:p-8 space-y-6 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-neutral-200 gap-3">
+                  <div>
+                    <h2 className="font-serif text-lg text-black font-medium">
+                      Signature Fragrances Showcase &amp; Interactive Lookbook
+                    </h2>
+                    <p className="text-xs text-neutral-500 font-light mt-0.5">
+                      Control the centered Signature Fragrances 4-card carousel, Shop-the-Look bottle pins, and View All CTA.
+                    </p>
+                  </div>
+
+                  <label className="flex items-center space-x-2 cursor-pointer bg-neutral-50 border border-neutral-200 px-3 py-1.5 rounded-sm">
+                    <input
+                      type="checkbox"
+                      checked={sig.enabled !== false}
+                      onChange={(e) => updateSig({ enabled: e.target.checked })}
+                      className="rounded text-black focus:ring-black w-4 h-4"
+                    />
+                    <span className="text-xs uppercase tracking-wider font-semibold text-black">
+                      Section Visible
+                    </span>
+                  </label>
+                </div>
+
+                {/* Layout Mode Picker */}
+                <div className="space-y-2">
+                  <label className="block text-xs uppercase tracking-wider text-neutral-700 font-medium">
+                    Display Style on Homepage
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {[
+                      { id: 'both', title: 'Both Sections (Recommended)', desc: '4-Card Signature Row + Shop-the-Look Hotspot Showcase' },
+                      { id: 'lookbook_only', title: 'Shop-the-Look Hotspots Only', desc: 'Interactive multi-bottle photo with clickable white pins' },
+                      { id: 'carousel_only', title: '4-Card Carousel Only', desc: 'Clean 4-column signature cards with + quick-add' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => updateSig({ layout_mode: opt.id as any })}
+                        className={`p-3.5 text-left rounded-sm border transition-all ${
+                          (sig.layout_mode || 'both') === opt.id
+                            ? 'border-black bg-neutral-50 ring-1 ring-black'
+                            : 'border-neutral-200 bg-white hover:border-black'
+                        }`}
+                      >
+                        <span className="text-xs font-semibold text-black block">{opt.title}</span>
+                        <span className="text-[11px] text-neutral-500 font-light block mt-0.5">{opt.desc}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Eyebrow, Heading, CTA */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2 border-t border-neutral-200">
+                  <div>
+                    <label className="block text-[11px] uppercase tracking-wider text-neutral-600 mb-1 font-medium">
+                      Top Eyebrow Label
+                    </label>
+                    <input
+                      type="text"
+                      value={sig.eyebrow || ''}
+                      onChange={(e) => updateSig({ eyebrow: e.target.value })}
+                      placeholder="ALEEZ ATELIER"
+                      className="w-full bg-neutral-50 border border-neutral-200 rounded-sm px-3 py-2 text-xs text-black focus:outline-none focus:border-black"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] uppercase tracking-wider text-neutral-600 mb-1 font-medium">
+                      Main Section Heading
+                    </label>
+                    <input
+                      type="text"
+                      value={sig.title || ''}
+                      onChange={(e) => updateSig({ title: e.target.value })}
+                      placeholder="Signature Fragrances"
+                      className="w-full bg-neutral-50 border border-neutral-200 rounded-sm px-3 py-2 text-xs text-black focus:outline-none focus:border-black"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] uppercase tracking-wider text-neutral-600 mb-1 font-medium">
+                      Bottom CTA Button Text
+                    </label>
+                    <input
+                      type="text"
+                      value={sig.cta_text || ''}
+                      onChange={(e) => updateSig({ cta_text: e.target.value })}
+                      placeholder="View All"
+                      className="w-full bg-neutral-50 border border-neutral-200 rounded-sm px-3 py-2 text-xs text-black focus:outline-none focus:border-black"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] uppercase tracking-wider text-neutral-600 mb-1 font-medium">
+                      Bottom CTA Link
+                    </label>
+                    <input
+                      type="text"
+                      value={sig.cta_link || ''}
+                      onChange={(e) => updateSig({ cta_link: e.target.value })}
+                      placeholder="/shop"
+                      className="w-full bg-neutral-50 border border-neutral-200 rounded-sm px-3 py-2 text-xs text-black font-mono focus:outline-none focus:border-black"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Interactive Visual Hotspot Editor (Shop the Look) */}
+              <div className="bg-white border border-neutral-200 rounded-sm p-6 sm:p-8 space-y-6 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-neutral-200 gap-3">
+                  <div>
+                    <h3 className="font-serif text-lg text-black font-medium">
+                      Interactive Group Photo &amp; Bottle Pin Placement
+                    </h3>
+                    <p className="text-xs text-neutral-500 font-light mt-0.5">
+                      1) Select a bottle pin on the right → 2) Click directly on that bottle in the photo below to move the white dot!
+                    </p>
+                  </div>
+
+                  <div className="relative inline-flex items-center">
+                    <button
+                      type="button"
+                      disabled={uploadingImage === 'signature_banner'}
+                      className="px-3.5 py-2 text-xs bg-white border border-neutral-300 hover:border-black text-black rounded-sm flex items-center space-x-1.5 font-semibold shadow-xs"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{uploadingImage === 'signature_banner' ? 'Uploading...' : 'Upload Group Photo'}</span>
+                    </button>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingImage === 'signature_banner'}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                      onChange={(e) => handleImageUpload(e, 'signature_banner')}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                  {/* Left: Interactive Click-to-Position Image */}
+                  <div className="lg:col-span-6 space-y-2.5">
+                    <div
+                      onClick={handleBannerClickToPlace}
+                      title="Click anywhere on the image to place the currently selected pin"
+                      className="relative w-full overflow-hidden border border-neutral-300 bg-[#EFE7DF] cursor-crosshair select-none shadow-sm"
+                    >
+                      <img
+                        src={sig.banner_image_url || '/images/signature-collection.jpg'}
+                        alt="Signature group banner"
+                        className="w-full h-auto block pointer-events-none"
+                      />
+                      {hotspots.map((hs, idx) => {
+                        const isSelected = idx === selectedHotspotAdminIdx;
+                        return (
+                          <button
+                            key={hs.id || idx}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedHotspotAdminIdx(idx);
+                            }}
+                            style={{ left: `${hs.x}%`, top: `${hs.y}%` }}
+                            className={`absolute -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold font-mono transition-transform shadow-lg ${
+                              isSelected
+                                ? 'bg-black text-white ring-4 ring-white scale-125 z-20'
+                                : 'bg-white text-black ring-2 ring-black/40 hover:scale-110 z-10'
+                            }`}
+                          >
+                            {idx + 1}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[11px] text-neutral-500">
+                      Currently moving: <strong className="text-black">Pin #{selectedHotspotAdminIdx + 1}</strong>{' '}
+                      {selectedHotspot ? `(${selectedHotspot.x}%, ${selectedHotspot.y}%)` : ''} — click on the photo above to reposition it.
+                    </p>
+                  </div>
+
+                  {/* Right: Hotspot Pins List */}
+                  <div className="lg:col-span-6 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs uppercase tracking-wider font-semibold text-black">
+                        Bottle Pins ({hotspots.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleAddHotspot}
+                        className="px-3 py-1.5 bg-black text-white hover:bg-neutral-800 text-xs font-semibold rounded-sm flex items-center space-x-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Pin</span>
+                      </button>
+                    </div>
+
+                    <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
+                      {hotspots.map((hs, idx) => {
+                        const isSelected = idx === selectedHotspotAdminIdx;
+                        return (
+                          <div
+                            key={hs.id || idx}
+                            onClick={() => setSelectedHotspotAdminIdx(idx)}
+                            className={`p-3 rounded-sm border cursor-pointer transition-all space-y-2 ${
+                              isSelected
+                                ? 'border-black bg-neutral-50 ring-1 ring-black'
+                                : 'border-neutral-200 bg-white hover:border-neutral-400'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center space-x-2">
+                                <span
+                                  className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold font-mono ${
+                                    isSelected ? 'bg-black text-white' : 'bg-neutral-200 text-black'
+                                  }`}
+                                >
+                                  {idx + 1}
+                                </span>
+                                <span className="text-xs font-semibold text-black">
+                                  Pin #{idx + 1}
+                                </span>
+                                <span className="text-[10px] font-mono text-neutral-500">
+                                  X:{hs.x}% Y:{hs.y}%
+                                </span>
+                              </div>
+                              {hotspots.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleRemoveHotspot(idx);
+                                  }}
+                                  className="text-neutral-400 hover:text-red-600 p-1"
+                                  title="Remove Pin"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+
+                            <select
+                              value={hs.product_id}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => {
+                                const next = [...hotspots];
+                                next[idx] = { ...next[idx], product_id: e.target.value };
+                                updateSig({ hotspots: next });
+                              }}
+                              className="w-full bg-white border border-neutral-300 rounded-sm px-2.5 py-1.5 text-xs text-black focus:outline-none focus:border-black"
+                            >
+                              {products.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name} — ₹{p.sale_price || p.price}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Curate Signature 4-Card Carousel Products */}
+              <div className="bg-white border border-neutral-200 rounded-sm p-6 sm:p-8 space-y-4 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-neutral-200 gap-3">
+                  <div>
+                    <h3 className="font-serif text-lg text-black font-medium">
+                      4-Card Signature Row Products ({carouselIds.length} Selected)
+                    </h3>
+                    <p className="text-xs text-neutral-500 font-light">
+                      Select which perfumes appear in the 4-column Signature Fragrances showcase (tap 4 or more to enable carousel scrolling).
+                    </p>
+                  </div>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+                    <input
+                      type="text"
+                      value={signatureSearch}
+                      onChange={(e) => setSignatureSearch(e.target.value)}
+                      placeholder="Filter catalog..."
+                      className="w-full bg-neutral-50 border border-neutral-200 rounded-sm pl-8 pr-3 py-1.5 text-xs text-black focus:outline-none focus:border-black"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-80 overflow-y-auto pr-1">
+                  {products
+                    .filter((p) =>
+                      !signatureSearch.trim()
+                        ? true
+                        : p.name.toLowerCase().includes(signatureSearch.toLowerCase()) ||
+                          (p.inspired_by || '').toLowerCase().includes(signatureSearch.toLowerCase())
+                    )
+                    .map((p) => {
+                      const isIncluded = carouselIds.includes(p.id);
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => handleToggleCarouselProduct(p.id)}
+                          className={`p-2.5 rounded-sm border text-left flex items-center justify-between gap-2 transition-all ${
+                            isIncluded
+                              ? 'border-black bg-neutral-900 text-white'
+                              : 'border-neutral-200 bg-white text-black hover:border-black'
+                          }`}
+                        >
+                          <div className="flex items-center space-x-2.5 min-w-0">
+                            <img
+                              src={p.images?.[0]?.image_url || 'https://images.unsplash.com/photo-1594035910387-fea47794261f?auto=format&fit=crop&w=100&q=80'}
+                              alt={p.name}
+                              className="w-9 h-10 object-cover rounded-xs flex-shrink-0 bg-neutral-100"
+                            />
+                            <div className="min-w-0">
+                              <span className="text-xs font-medium block truncate">{p.name}</span>
+                              <span className={`text-[10px] font-mono block ${isIncluded ? 'text-neutral-300' : 'text-neutral-500'}`}>
+                                ₹{p.sale_price || p.price}
+                              </span>
+                            </div>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 text-[10px] uppercase font-semibold rounded-xs flex-shrink-0 ${
+                              isIncluded ? 'bg-white text-black' : 'bg-neutral-100 text-neutral-700'
+                            }`}
+                          >
+                            {isIncluded ? 'Selected' : 'Add'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* ========================================================================= */}
         {/* TAB 4: SCENTED DELIGHTS TRIO & HANDPICKED TILES                           */}

@@ -21,6 +21,7 @@ import { ProductCard } from '../components/ProductCard';
 import { QuickViewModal } from '../components/QuickViewModal';
 import { SkewedCarousel } from '../components/ui/SkewedCarousel';
 import { FilamentField } from '../components/ui/FilamentField';
+import { SignatureFragrances } from '../components/ui/SignatureFragrances';
 import { Product, Category, HomepageContent } from '../types';
 import { dbService } from '../lib/supabase';
 import { initialHomepageContent, initialProducts, initialCategories } from '../lib/initialData';
@@ -592,6 +593,14 @@ export const HomePage: React.FC = () => {
           </div>
         </section>
       )}
+
+      {/* ========================================================================= */}
+      {/* 2B. SIGNATURE FRAGRANCES (Showcase Carousel + Shop-the-Look Hotspots)     */}
+      {/* ========================================================================= */}
+      <SignatureFragrances
+        config={content.signature_fragrances || initialHomepageContent.signature_fragrances!}
+        products={products}
+      />
 
       {/* ========================================================================= */}
       {/* 3. BRAND INSPIRATIONS & BESTSELLERS (React Bits Pro Skewed Carousel)      */}

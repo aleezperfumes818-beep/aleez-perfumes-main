@@ -323,6 +323,23 @@ export interface HomepageContent {
       link: string;
     }>;
   };
+  signature_fragrances?: {
+    enabled: boolean;
+    eyebrow: string;
+    title: string;
+    subtitle?: string;
+    layout_mode: 'both' | 'carousel_only' | 'lookbook_only';
+    cta_text: string;
+    cta_link: string;
+    banner_image_url: string;
+    hotspots: Array<{
+      id: string;
+      product_id: string;
+      x: number; // percentage 0..100
+      y: number; // percentage 0..100
+    }>;
+    carousel_product_ids?: string[];
+  };
   bestsellers_section: {
     badge: string;
     title: string;
