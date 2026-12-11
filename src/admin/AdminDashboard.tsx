@@ -15,6 +15,7 @@ import {
   FileText,
   Tag,
   Star,
+  Award,
 } from 'lucide-react';
 import { dbService } from '../lib/supabase';
 import { Product, Order, Category } from '../types';
@@ -103,7 +104,7 @@ export const AdminDashboard: React.FC = () => {
         <span className="text-[11px] uppercase tracking-widest text-neutral-500 font-semibold block">
           Quick Edit Center — Tap any card to edit your website
         </span>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
           <Link
             to="/admin/homepage"
             className="p-4 rounded-xl bg-white border border-neutral-200 hover:border-black transition-all flex flex-col space-y-2.5 group shadow-sm"
@@ -192,6 +193,19 @@ export const AdminDashboard: React.FC = () => {
             <div>
               <h4 className="text-xs font-semibold text-black group-hover:underline">Reviews &amp; Ratings</h4>
               <p className="text-[11px] text-neutral-500 font-light mt-0.5">Moderation &amp; scent scores</p>
+            </div>
+          </Link>
+
+          <Link
+            to="/admin/signature"
+            className="p-4 rounded-xl bg-white border border-neutral-200 hover:border-black transition-all flex flex-col space-y-2.5 group shadow-sm"
+          >
+            <div className="w-9 h-9 rounded-lg bg-stone-100 border border-neutral-200 flex items-center justify-center text-black flex-shrink-0">
+              <Award className="w-4 h-4" />
+            </div>
+            <div>
+              <h4 className="text-xs font-semibold text-black group-hover:underline">Signature Perfumes</h4>
+              <p className="text-[11px] text-neutral-500 font-light mt-0.5">Carousel &amp; Lookbook Pins</p>
             </div>
           </Link>
         </div>

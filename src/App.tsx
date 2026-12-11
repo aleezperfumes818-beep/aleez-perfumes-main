@@ -50,6 +50,7 @@ import { AdminSettings } from './admin/AdminSettings';
 import { AdminHomepage } from './admin/AdminHomepage';
 import { AdminPages } from './admin/AdminPages';
 import { AdminReviews } from './admin/AdminReviews';
+import { AdminSignature } from './admin/AdminSignature';
 import { AdminLoginPage } from './pages/AdminLoginPage';
 
 // Helper to scroll to top on route navigation
@@ -87,6 +88,7 @@ const MainContent: React.FC = () => {
             <Route path="/admin/orders" element={<AdminOrders />} />
             <Route path="/admin/coupons" element={<AdminCoupons />} />
             <Route path="/admin/homepage" element={<AdminHomepage />} />
+            <Route path="/admin/signature" element={<AdminSignature />} />
             <Route path="/admin/pages" element={<AdminPages />} />
             <Route path="/admin/reviews" element={<AdminReviews />} />
             <Route path="/admin/team" element={<AdminTeam />} />

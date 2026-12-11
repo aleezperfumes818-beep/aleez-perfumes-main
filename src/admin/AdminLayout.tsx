@@ -17,6 +17,7 @@ import {
   Tag,
   FileText,
   Star,
+  Award,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { Logo } from '../components/Logo';
@@ -46,6 +47,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
     { name: 'Products', path: '/admin/products', icon: Package },
     { name: 'Categories', path: '/admin/categories', icon: FolderTree },
     { name: 'Orders', path: '/admin/orders', icon: ShoppingBag },
+    { name: 'Signature Perfumes', path: '/admin/signature', icon: Award },
     { name: 'Reviews & Ratings', path: '/admin/reviews', icon: Star },
     { name: 'Coupons & Credits', path: '/admin/coupons', icon: Tag },
     { name: 'Homepage Editor', path: '/admin/homepage', icon: Sparkles },
