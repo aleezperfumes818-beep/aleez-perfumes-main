@@ -373,10 +373,13 @@ export const EcommerceProductPage: React.FC<EcommerceProductPageProps> = ({
                 href="#customer-reviews"
                 className="inline-flex items-center gap-2.5 pt-1 group focus:outline-none"
               >
-                <StarRatingDisplay rating={reviewStats.average || 5} size="sm" />
+                <StarRatingDisplay
+                  rating={reviewStats.count > 0 ? reviewStats.average : (product.rating || 5)}
+                  size="sm"
+                />
                 <span className="text-xs font-medium text-neutral-700 group-hover:text-black group-hover:underline">
-                  {(reviewStats.average || 0) > 0
-                    ? `${reviewStats.average.toFixed(1)} (${reviewStats.count || 0} ${reviewStats.count === 1 ? 'Review' : 'Reviews'})`
+                  {reviewStats.count > 0
+                    ? `${reviewStats.average.toFixed(1)} (${reviewStats.count} ${reviewStats.count === 1 ? 'Review' : 'Reviews'})`
                     : 'Be the first to review'}
                 </span>
               </a>

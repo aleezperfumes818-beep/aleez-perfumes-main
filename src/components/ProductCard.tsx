@@ -182,7 +182,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onQuickView }
 
           {settings.reviews_enabled !== false && (product.rating || 0) > 0 && (
             <div className="flex items-center gap-1 pt-0.5 text-[11px] text-neutral-700">
-              <Star className="w-3 h-3 fill-black text-black" />
+              <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
               <span className="font-medium text-black">{Number(product.rating).toFixed(1)}</span>
               <span className="text-neutral-400">({product.review_count || 0})</span>
             </div>

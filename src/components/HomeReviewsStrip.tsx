@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ShieldCheck, Sparkles, ArrowRight, Quote } from 'lucide-react';
+import { ShieldCheck, Sparkles, ArrowRight } from 'lucide-react';
 import { ProductReview } from '../types';
 import { reviewService } from '../lib/reviewService';
 import { useSettings } from '../context/SettingsContext';
@@ -47,8 +47,8 @@ export const HomeReviewsStrip: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-neutral-200 pb-6">
         <div className="space-y-1.5">
           <p className="text-[11px] uppercase tracking-[0.25em] text-neutral-500 font-semibold flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-black" />
-            Verified Client Impressions
+            <Sparkles className="w-3.5 h-3.5 text-[#9E7884]" />
+            Ratings &amp; Reviews
           </p>
           <h2 className="font-serif text-2xl sm:text-3xl text-black tracking-tight">
             Adored by Fragrance Collectors
@@ -68,56 +68,70 @@ export const HomeReviewsStrip: React.FC = () => {
           reviews.length >= 4 ? 'lg:grid-cols-4' : reviews.length === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-2'
         } gap-5`}
       >
-        {reviews.map((review) => (
-          <article
-            key={review.id}
-            className="bg-white border border-neutral-200 p-6 flex flex-col justify-between space-y-5 hover:border-black transition-colors duration-300"
-          >
-            <div className="space-y-3.5">
-              <div className="flex items-center justify-between gap-2">
+        {reviews.map((review) => {
+          const initial = (review.reviewer_name || 'A').trim().charAt(0).toUpperCase() || 'A';
+          return (
+            <article
+              key={review.id}
+              className="bg-white rounded-2xl border border-neutral-200/80 shadow-[0_2px_14px_rgba(0,0,0,0.04)] p-5 sm:p-6 flex flex-col justify-between space-y-4 hover:border-neutral-300 transition-colors duration-300"
+            >
+              <div className="space-y-3">
+                {/* Circular Avatar + Name + Verified Buyer subtitle */}
+                <div className="flex items-center gap-3">
+                  <div
+                    className="w-9 h-9 rounded-full bg-[#EFE7EA] text-[#5C444D] font-medium text-xs flex items-center justify-center shrink-0 uppercase"
+                    aria-hidden="true"
+                  >
+                    {initial}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-neutral-900 truncate">
+                      {review.reviewer_name}
+                    </p>
+                    <p className="text-[11px] text-neutral-500 flex items-center gap-1">
+                      {review.is_verified_buyer ? (
+                        <>
+                          <ShieldCheck className="w-3 h-3 text-emerald-600 shrink-0" />
+                          <span>Verified Buyer</span>
+                        </>
+                      ) : (
+                        <span>Customer Review</span>
+                      )}
+                    </p>
+                  </div>
+                </div>
+
                 <StarRatingDisplay rating={review.rating} size="sm" />
-                {review.is_verified_buyer && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold uppercase tracking-wider">
-                    <ShieldCheck className="w-3 h-3" />
-                    Verified
-                  </span>
+
+                {review.title && (
+                  <h3 className="text-sm font-semibold text-black leading-snug line-clamp-1">
+                    {review.title}
+                  </h3>
+                )}
+
+                <p className="text-xs sm:text-sm text-neutral-700 leading-relaxed line-clamp-4">
+                  {review.comment}
+                </p>
+
+                {review.photos && review.photos.length > 0 && (
+                  <div className="flex items-center gap-2 pt-1">
+                    {review.photos.slice(0, 2).map((photoUrl, idx) => (
+                      <img
+                        key={`${review.id}-img-${idx}`}
+                        src={photoUrl}
+                        alt={`${review.reviewer_name} photo`}
+                        className="w-12 h-12 rounded-lg object-cover border border-neutral-200"
+                        loading="lazy"
+                      />
+                    ))}
+                  </div>
                 )}
               </div>
 
-              {review.title && (
-                <h3 className="font-serif text-base text-black font-medium leading-snug line-clamp-1">
-                  “{review.title}”
-                </h3>
-              )}
-
-              <div className="relative">
-                <Quote className="w-4 h-4 text-neutral-200 mb-1" />
-                <p className="text-xs sm:text-sm text-neutral-600 leading-relaxed line-clamp-4 font-light">
-                  {review.comment}
-                </p>
-              </div>
-
-              {review.photos && review.photos.length > 0 && (
-                <div className="flex items-center gap-2 pt-1">
-                  {review.photos.slice(0, 2).map((photoUrl, idx) => (
-                    <img
-                      key={`${review.id}-img-${idx}`}
-                      src={photoUrl}
-                      alt={`${review.reviewer_name} photo`}
-                      className="w-12 h-12 object-cover border border-neutral-200"
-                      loading="lazy"
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="pt-4 border-t border-neutral-100 flex items-center justify-between gap-2 text-xs">
-              <div>
-                <p className="font-semibold text-black">{review.reviewer_name}</p>
+              <div className="pt-3 border-t border-neutral-100 flex items-center justify-between gap-2 text-xs">
                 {review.product_slug ? (
                   <Link
-                    to={`/product/${review.product_slug}`}
+                    to={`/product/${review.product_slug}#customer-reviews`}
                     className="text-[11px] text-neutral-500 hover:text-black underline-offset-2 hover:underline line-clamp-1"
                   >
                     {review.product_name || 'View Fragrance'}
@@ -127,15 +141,15 @@ export const HomeReviewsStrip: React.FC = () => {
                     {review.product_name}
                   </span>
                 )}
+                {review.longevity_rating && (
+                  <span className="text-[10px] text-neutral-600 bg-neutral-100 rounded-full px-2 py-0.5 flex-shrink-0">
+                    {review.longevity_rating}/5 Longevity
+                  </span>
+                )}
               </div>
-              {review.longevity_rating && (
-                <span className="text-[10px] uppercase tracking-wider text-neutral-500 bg-neutral-50 border border-neutral-200 px-2 py-1 flex-shrink-0">
-                  {review.longevity_rating}/5 Longevity
-                </span>
-              )}
-            </div>
-          </article>
-        ))}
+            </article>
+          );
+        })}
       </div>
     </section>
   );

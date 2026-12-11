@@ -1454,7 +1454,7 @@ const saveStoredReviews = async (reviewsList) => {
   if (supabase) {
     const { error } = await supabase
       .from('store_settings')
-      .upsert({ key: 'reviews', value: reviewsList });
+      .upsert({ key: 'reviews', value: reviewsList }, { onConflict: 'key' });
     if (error) throw new Error(error.message);
   }
 };
@@ -1463,10 +1463,10 @@ const syncProductRatingStats = async (productId, allReviews) => {
   if (!supabase || !productId) return;
   try {
     const approved = allReviews.filter((r) => r.product_id === productId && r.status === 'approved');
-    if (approved.length === 0) return;
-    const avg = Number(
-      (approved.reduce((sum, r) => sum + Number(r.rating || 5), 0) / approved.length).toFixed(1)
-    );
+    const avg =
+      approved.length > 0
+        ? Number((approved.reduce((sum, r) => sum + Number(r.rating || 5), 0) / approved.length).toFixed(1))
+        : 0;
     await supabase
       .from('products')
       .update({ rating: avg, review_count: approved.length })

@@ -126,7 +126,7 @@ const SignatureProductCard: React.FC<SignatureProductCardProps> = ({
         </div>
         {settings.reviews_enabled !== false && (product.rating || 0) > 0 && (
           <div className="flex items-center justify-center gap-1 text-[10px] tracking-[0.14em] text-neutral-600">
-            <Star className="w-2.5 h-2.5 fill-black text-black" />
+            <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
             <span className="font-medium text-black">{Number(product.rating).toFixed(1)}</span>
             {(product.review_count || 0) > 0 && (
               <span className="text-neutral-400">({product.review_count})</span>

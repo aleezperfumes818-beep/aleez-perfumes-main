@@ -1,5 +1,5 @@
 import { ProductReview } from '../types';
-import { dbService, getAuthHeaders } from './supabase';
+import { dbService, getAuthHeaders, supabase } from './supabase';
 
 const REVIEWS_CACHE_KEY = 'aleez_product_reviews';
 const HELPFUL_VOTES_KEY = 'aleez_helpful_review_votes';
@@ -8,6 +8,7 @@ export interface ReviewStats {
   average: number;
   count: number;
   breakdown: Record<number, number>; // 5 -> %
+  counts: Record<number, number>; // 5 -> count
   recommendPercent: number;
   avgLongevity: number | null; // 1..5
   avgSillage: number | null; // 1..5
@@ -20,10 +21,12 @@ export const computeReviewStats = (
 ): ReviewStats => {
   const approved = reviews.filter((r) => r.status === 'approved');
   if (approved.length === 0) {
+    const hasSeedCount = (fallbackCount ?? 0) > 0;
     return {
-      average: fallbackRating ?? 4.9,
-      count: fallbackCount ?? 0,
+      average: hasSeedCount ? (fallbackRating ?? 0) : 0,
+      count: hasSeedCount ? (fallbackCount ?? 0) : 0,
       breakdown: { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 },
+      counts: { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 },
       recommendPercent: 100,
       avgLongevity: null,
       avgSillage: null,
@@ -50,19 +53,22 @@ export const computeReviewStats = (
   const recommendPercent = Math.round((recommendCount / approved.length) * 100);
 
   const longevityItems = approved.filter((r) => typeof r.longevity_rating === 'number' && r.longevity_rating > 0);
-  const avgLongevity = longevityItems.length > 0
-    ? Number((longevityItems.reduce((s, r) => s + Number(r.longevity_rating), 0) / longevityItems.length).toFixed(1))
-    : null;
+  const avgLongevity =
+    longevityItems.length > 0
+      ? Number((longevityItems.reduce((s, r) => s + Number(r.longevity_rating), 0) / longevityItems.length).toFixed(1))
+      : null;
 
   const sillageItems = approved.filter((r) => typeof r.sillage_rating === 'number' && r.sillage_rating > 0);
-  const avgSillage = sillageItems.length > 0
-    ? Number((sillageItems.reduce((s, r) => s + Number(r.sillage_rating), 0) / sillageItems.length).toFixed(1))
-    : null;
+  const avgSillage =
+    sillageItems.length > 0
+      ? Number((sillageItems.reduce((s, r) => s + Number(r.sillage_rating), 0) / sillageItems.length).toFixed(1))
+      : null;
 
   return {
     average,
     count: approved.length,
     breakdown,
+    counts,
     recommendPercent,
     avgLongevity,
     avgSillage,
@@ -81,6 +87,53 @@ const getCachedReviews = (): ProductReview[] => {
 const saveCachedReviews = (list: ProductReview[]) => {
   try {
     localStorage.setItem(REVIEWS_CACHE_KEY, JSON.stringify(list));
+  } catch {}
+};
+
+// Direct Supabase helpers as resilient fallback whenever backend Express/service key isn't active
+const fetchAllReviewsDirect = async (): Promise<ProductReview[] | null> => {
+  if (!supabase) return null;
+  try {
+    const { data, error } = await supabase
+      .from('store_settings')
+      .select('value')
+      .eq('key', 'reviews')
+      .maybeSingle();
+    if (!error && Array.isArray(data?.value)) {
+      return data.value as ProductReview[];
+    }
+    if (!error && data === null) {
+      return [];
+    }
+  } catch {}
+  return null;
+};
+
+const saveAllReviewsDirect = async (list: ProductReview[]): Promise<boolean> => {
+  saveCachedReviews(list);
+  if (!supabase) return false;
+  try {
+    const { error } = await supabase
+      .from('store_settings')
+      .upsert({ key: 'reviews', value: list }, { onConflict: 'key' });
+    return !error;
+  } catch {
+    return false;
+  }
+};
+
+const syncProductStatsDirect = async (productId: string, allReviews: ProductReview[]) => {
+  if (!supabase || !productId) return;
+  try {
+    const approved = allReviews.filter((r) => r.product_id === productId && r.status === 'approved');
+    const avg =
+      approved.length > 0
+        ? Number((approved.reduce((sum, r) => sum + Number(r.rating || 5), 0) / approved.length).toFixed(1))
+        : 0;
+    await supabase
+      .from('products')
+      .update({ rating: avg, review_count: approved.length })
+      .eq('id', productId);
   } catch {}
 };
 
@@ -112,11 +165,32 @@ export const reviewService = {
       if (res.ok) {
         const json = await res.json();
         if (Array.isArray(json.reviews)) {
+          // If server returned empty because service role key isn't set, check Supabase direct as well
+          if (json.reviews.length === 0) {
+            const direct = await fetchAllReviewsDirect();
+            if (direct && direct.length > 0) {
+              saveCachedReviews(direct);
+              return direct
+                .filter((r) => r.product_id === productId && r.status === 'approved')
+                .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+            }
+          }
           return json.reviews;
         }
       }
     } catch {}
-    return getCachedReviews().filter((r) => r.product_id === productId && r.status === 'approved');
+
+    const direct = await fetchAllReviewsDirect();
+    if (direct) {
+      saveCachedReviews(direct);
+      return direct
+        .filter((r) => r.product_id === productId && r.status === 'approved')
+        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    }
+
+    return getCachedReviews()
+      .filter((r) => r.product_id === productId && r.status === 'approved')
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   },
 
   async getFeaturedHomeReviews(): Promise<ProductReview[]> {
@@ -125,10 +199,28 @@ export const reviewService = {
       if (res.ok) {
         const json = await res.json();
         if (Array.isArray(json.reviews)) {
+          if (json.reviews.length === 0) {
+            const direct = await fetchAllReviewsDirect();
+            if (direct && direct.length > 0) {
+              const approved = direct.filter((r) => r.status === 'approved');
+              const featured = approved.filter((r) => r.featured_on_home);
+              return (featured.length > 0 ? featured : approved.filter((r) => r.rating >= 4))
+                .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+            }
+          }
           return json.reviews;
         }
       }
     } catch {}
+
+    const direct = await fetchAllReviewsDirect();
+    if (direct) {
+      const approved = direct.filter((r) => r.status === 'approved');
+      const featured = approved.filter((r) => r.featured_on_home);
+      return (featured.length > 0 ? featured : approved.filter((r) => r.rating >= 4))
+        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    }
+
     return getCachedReviews().filter((r) => r.status === 'approved' && r.rating >= 4);
   },
 
@@ -151,6 +243,23 @@ export const reviewService = {
         if (json.url) return json.url;
       }
     } catch {}
+
+    // Direct Supabase Storage fallback
+    if (supabase) {
+      try {
+        const resp = await fetch(base64Data);
+        const blob = await resp.blob();
+        const filePath = `reviews/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+        const { error } = await supabase.storage
+          .from('product-images')
+          .upload(filePath, blob, { contentType: contentType || 'image/jpeg', upsert: true });
+        if (!error) {
+          const { data: pub } = supabase.storage.from('product-images').getPublicUrl(filePath);
+          if (pub?.publicUrl) return pub.publicUrl;
+        }
+      } catch {}
+    }
+
     return base64Data;
   },
 
@@ -180,39 +289,97 @@ export const reviewService = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        return { success: false, error: json.error || 'Could not submit review.' };
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const json = await res.json();
+        if (res.ok && json.success && json.review) {
+          const cached = getCachedReviews();
+          saveCachedReviews([json.review, ...cached.filter((r) => r.id !== json.review.id)]);
+          return json;
+        }
+        if (res.status >= 400 && res.status < 500 && json.error) {
+          return { success: false, error: json.error };
+        }
       }
-      if (json.review) {
-        const cached = getCachedReviews();
-        saveCachedReviews([json.review, ...cached]);
+    } catch {}
+
+    // Direct Supabase & local fallback if backend Express unavailable or unconfigured
+    let isVerifiedBuyer = false;
+    let moderationMode = 'smart_auto';
+    let rewardCouponCode = '';
+
+    try {
+      const settings = await dbService.getSettings();
+      if (settings.reviews_enabled === false) {
+        return { success: false, error: 'Product reviews are currently disabled.' };
       }
-      return json;
-    } catch (err: any) {
-      const fallbackReview: ProductReview = {
-        id: `rev-${Date.now()}`,
-        product_id: payload.product_id,
-        product_name: payload.product_name,
-        product_slug: payload.product_slug,
-        reviewer_name: payload.reviewer_name,
-        reviewer_email: payload.reviewer_email,
-        order_number: payload.order_number,
-        rating: payload.rating,
-        longevity_rating: payload.longevity_rating,
-        sillage_rating: payload.sillage_rating,
-        title: payload.title,
-        comment: payload.comment,
-        photos: payload.photos || [],
-        is_verified_buyer: Boolean(payload.order_number),
-        status: payload.rating >= 4 ? 'approved' : 'pending',
-        helpful_count: 0,
-        created_at: new Date().toISOString(),
-      };
-      const cached = getCachedReviews();
-      saveCachedReviews([fallbackReview, ...cached]);
-      return { success: true, review: fallbackReview, autoApproved: fallbackReview.status === 'approved' };
+      moderationMode = settings.reviews_moderation_mode || 'smart_auto';
+      rewardCouponCode = settings.reviews_reward_coupon_code || '';
+
+      if (supabase && (payload.order_number || payload.reviewer_email)) {
+        if (payload.order_number) {
+          const { data } = await supabase
+            .from('orders')
+            .select('id')
+            .eq('order_number', payload.order_number.trim().toUpperCase())
+            .maybeSingle();
+          if (data) isVerifiedBuyer = true;
+        }
+        if (!isVerifiedBuyer && payload.reviewer_email) {
+          const { data } = await supabase
+            .from('orders')
+            .select('id')
+            .eq('customer_email', payload.reviewer_email.trim().toLowerCase())
+            .eq('payment_status', 'paid')
+            .limit(1);
+          if (Array.isArray(data) && data.length > 0) isVerifiedBuyer = true;
+        }
+      } else if (payload.order_number) {
+        isVerifiedBuyer = /^ALZ-/i.test(payload.order_number.trim());
+      }
+    } catch {}
+
+    let status: ProductReview['status'] = 'pending';
+    if (moderationMode === 'auto_all') {
+      status = 'approved';
+    } else if (moderationMode === 'smart_auto') {
+      status = isVerifiedBuyer || payload.rating >= 4 ? 'approved' : 'pending';
     }
+
+    const newReview: ProductReview = {
+      id: `rev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      product_id: payload.product_id,
+      product_name: payload.product_name,
+      product_slug: payload.product_slug,
+      reviewer_name: payload.reviewer_name,
+      reviewer_email: payload.reviewer_email,
+      order_number: payload.order_number,
+      rating: payload.rating,
+      longevity_rating: payload.longevity_rating,
+      sillage_rating: payload.sillage_rating,
+      title: payload.title,
+      comment: payload.comment,
+      photos: payload.photos || [],
+      is_verified_buyer: isVerifiedBuyer,
+      status,
+      featured_on_home: false,
+      helpful_count: 0,
+      created_at: new Date().toISOString(),
+    };
+
+    const existing = (await fetchAllReviewsDirect()) ?? getCachedReviews();
+    const updated = [newReview, ...existing];
+    await saveAllReviewsDirect(updated);
+    if (status === 'approved') {
+      await syncProductStatsDirect(payload.product_id, updated);
+    }
+
+    return {
+      success: true,
+      review: newReview,
+      autoApproved: status === 'approved',
+      rewardCouponCode: (payload.photos?.length || 0) > 0 && rewardCouponCode ? rewardCouponCode : '',
+    };
   },
 
   async markHelpful(reviewId: string): Promise<number | null> {
@@ -227,6 +394,16 @@ export const reviewService = {
         return json.helpful_count ?? null;
       }
     } catch {}
+
+    const direct = await fetchAllReviewsDirect();
+    if (direct) {
+      const idx = direct.findIndex((r) => r.id === reviewId);
+      if (idx >= 0) {
+        direct[idx] = { ...direct[idx], helpful_count: (direct[idx].helpful_count || 0) + 1 };
+        await saveAllReviewsDirect(direct);
+        return direct[idx].helpful_count;
+      }
+    }
     return null;
   },
 
@@ -238,37 +415,107 @@ export const reviewService = {
       if (res.ok) {
         const json = await res.json();
         if (Array.isArray(json.reviews)) {
-          saveCachedReviews(json.reviews);
+          if (json.reviews.length > 0) {
+            saveCachedReviews(json.reviews);
+            return json.reviews;
+          }
+          const direct = await fetchAllReviewsDirect();
+          if (direct && direct.length > 0) {
+            saveCachedReviews(direct);
+            return direct;
+          }
           return json.reviews;
         }
       }
     } catch {}
-    return getCachedReviews();
+
+    const direct = await fetchAllReviewsDirect();
+    if (direct) {
+      saveCachedReviews(direct);
+      return direct.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    }
+
+    return getCachedReviews().sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   },
 
   async saveAdminReview(review: Partial<ProductReview>): Promise<ProductReview> {
-    const headers = await getAuthHeaders();
-    const res = await fetch('/api/admin/reviews', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ review }),
-    });
-    const json = await res.json();
-    if (!res.ok || !json.success) {
-      throw new Error(json.error || 'Failed to save review');
-    }
-    return json.review;
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch('/api/admin/reviews', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ review }),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
+        const json = await res.json();
+        if (json.success && json.review) {
+          const cached = getCachedReviews();
+          const idx = cached.findIndex((r) => r.id === json.review.id);
+          if (idx >= 0) cached[idx] = json.review;
+          else cached.unshift(json.review);
+          saveCachedReviews(cached);
+          return json.review;
+        }
+      }
+    } catch {}
+
+    // Direct Supabase / Local persistence fallback
+    const existing = (await fetchAllReviewsDirect()) ?? getCachedReviews();
+    const idx = review.id ? existing.findIndex((r) => r.id === review.id) : -1;
+    const savedItem: ProductReview = {
+      ...(idx >= 0 ? existing[idx] : ({} as ProductReview)),
+      id: review.id || `rev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      product_id: String(review.product_id || ''),
+      product_name: review.product_name || (idx >= 0 ? existing[idx].product_name : ''),
+      product_slug: review.product_slug || (idx >= 0 ? existing[idx].product_slug : ''),
+      reviewer_name: review.reviewer_name || (idx >= 0 ? existing[idx].reviewer_name : 'Verified Client'),
+      reviewer_email: review.reviewer_email ?? (idx >= 0 ? existing[idx].reviewer_email : undefined),
+      order_number: review.order_number ?? (idx >= 0 ? existing[idx].order_number : undefined),
+      rating: Math.min(5, Math.max(1, Number(review.rating ?? (idx >= 0 ? existing[idx].rating : 5)))),
+      title: review.title ?? (idx >= 0 ? existing[idx].title : ''),
+      comment: review.comment || (idx >= 0 ? existing[idx].comment : ''),
+      longevity_rating: review.longevity_rating ?? (idx >= 0 ? existing[idx].longevity_rating : undefined),
+      sillage_rating: review.sillage_rating ?? (idx >= 0 ? existing[idx].sillage_rating : undefined),
+      photos: Array.isArray(review.photos) ? review.photos.slice(0, 3) : (idx >= 0 ? existing[idx].photos : []),
+      is_verified_buyer: review.is_verified_buyer !== undefined ? !!review.is_verified_buyer : (idx >= 0 ? existing[idx].is_verified_buyer : true),
+      status: review.status || (idx >= 0 ? existing[idx].status : 'approved'),
+      featured_on_home: review.featured_on_home !== undefined ? !!review.featured_on_home : (idx >= 0 ? !!existing[idx].featured_on_home : false),
+      helpful_count: Number(review.helpful_count ?? (idx >= 0 ? existing[idx].helpful_count : 0)) || 0,
+      admin_reply: review.admin_reply !== undefined ? review.admin_reply : (idx >= 0 ? existing[idx].admin_reply : ''),
+      admin_replied_at: review.admin_reply ? new Date().toISOString() : (idx >= 0 ? existing[idx].admin_replied_at : undefined),
+      created_at: review.created_at || (idx >= 0 ? existing[idx].created_at : new Date().toISOString()),
+    };
+
+    const nextList = [...existing];
+    if (idx >= 0) nextList[idx] = savedItem;
+    else nextList.unshift(savedItem);
+
+    await saveAllReviewsDirect(nextList);
+    await syncProductStatsDirect(savedItem.product_id, nextList);
+    return savedItem;
   },
 
   async deleteAdminReview(id: string): Promise<void> {
-    const headers = await getAuthHeaders();
-    const res = await fetch(`/api/admin/reviews/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      headers,
-    });
-    const json = await res.json();
-    if (!res.ok || !json.success) {
-      throw new Error(json.error || 'Failed to delete review');
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch(`/api/admin/reviews/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers,
+      });
+      if (res.ok) {
+        const cached = getCachedReviews().filter((r) => r.id !== id);
+        saveCachedReviews(cached);
+        return;
+      }
+    } catch {}
+
+    const existing = (await fetchAllReviewsDirect()) ?? getCachedReviews();
+    const target = existing.find((r) => r.id === id);
+    const filtered = existing.filter((r) => r.id !== id);
+    await saveAllReviewsDirect(filtered);
+    if (target?.product_id) {
+      await syncProductStatsDirect(target.product_id, filtered);
     }
   },
 };
