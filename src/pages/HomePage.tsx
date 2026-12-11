@@ -28,6 +28,7 @@ import { dbService } from '../lib/supabase';
 import { initialHomepageContent, initialProducts, initialCategories } from '../lib/initialData';
 import { useSettings } from '../context/SettingsContext';
 import { useCart } from '../context/CartContext';
+import { FALLBACK_HERO_VIDEO, FALLBACK_PERFUME_IMAGE, onImageErrorFallback } from '../lib/media';
 
 const pillarIcons: Record<string, React.FC<{ className?: string }>> = {
   Truck,
@@ -68,6 +69,11 @@ export const HomePage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(true);
+  const [videoReady, setVideoReady] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const [heroVideoSrc, setHeroVideoSrc] = useState<string>(
+    initialHomepageContent.hero.video_url || FALLBACK_HERO_VIDEO
+  );
   const [selectedSpotlightSize, setSelectedSpotlightSize] = useState<string>('50ml');
   const [spotlightAdded, setSpotlightAdded] = useState(false);
   const [newsletterEmail, setNewsletterEmail] = useState('');
@@ -111,15 +117,22 @@ export const HomePage: React.FC = () => {
   const { addToCart, setIsCartOpen } = useCart();
 
   useEffect(() => {
+    setHeroVideoSrc(content.hero.video_url || FALLBACK_HERO_VIDEO);
+    setVideoReady(false);
+    setVideoFailed(false);
+  }, [content.hero.video_url]);
+
+  useEffect(() => {
     const video = videoRef.current;
-    if (video) {
+    if (video && !videoFailed) {
       video.defaultMuted = true;
       video.muted = true;
+      video.load();
       video.play().catch(() => {
-        // Autoplay policy handled gracefully
+        // Autoplay policy handled gracefully; crisp fallback poster remains visible
       });
     }
-  }, [content.hero.video_url]);
+  }, [heroVideoSrc, videoFailed]);
 
   const togglePlay = () => {
     if (videoRef.current) {
@@ -279,27 +292,45 @@ export const HomePage: React.FC = () => {
       {/* 1. HERO SECTION (Hero 24: Left-Aligned Over Glowing Filaments & Video)    */}
       {/* ========================================================================= */}
       <section className="relative min-h-[88vh] sm:min-h-[94vh] flex items-center overflow-hidden border-b border-neutral-200 bg-black">
-        {/* Layer 1: High-Definition Video Background with Native Cross-Browser Autoplay & Corner Watermark Cropped */}
-        <div className="absolute inset-0 z-0 overflow-hidden">
-          <video
-            ref={videoRef}
-            key={content.hero.video_url || 'aleez-signature-video'}
-            src={content.hero.video_url || '/videos/aleez-signature.mp4'}
-            autoPlay
-            loop
-            muted={isMuted}
-            playsInline
-            preload="auto"
-            poster={content.hero.fallback_image_url}
-            onLoadedData={() => {
-              if (videoRef.current) {
-                videoRef.current.play().catch(() => {});
-              }
-            }}
-            className="w-full h-full object-cover object-center scale-[1.12] origin-center transition-transform duration-700 ease-out"
-          >
-            <source src={content.hero.video_url || '/videos/aleez-signature.mp4'} type="video/mp4" />
-          </video>
+        {/* Layer 1: Instant High-Res Backdrop Photo + Resilient Video Crossfade */}
+        <div className="absolute inset-0 z-0 overflow-hidden bg-black">
+          <img
+            src={content.hero.fallback_image_url || FALLBACK_PERFUME_IMAGE}
+            alt={content.hero.title_line1 || 'Aleez Perfumes'}
+            decoding="async"
+            onError={onImageErrorFallback}
+            className="w-full h-full object-cover object-center scale-[1.06] origin-center opacity-85"
+          />
+          {!videoFailed && heroVideoSrc && (
+            <video
+              ref={videoRef}
+              key={heroVideoSrc}
+              src={heroVideoSrc}
+              autoPlay
+              loop
+              muted
+              playsInline
+              preload="auto"
+              onLoadedData={() => {
+                setVideoReady(true);
+                if (videoRef.current) {
+                  videoRef.current.muted = true;
+                  videoRef.current.play().catch(() => {});
+                }
+              }}
+              onPlaying={() => setVideoReady(true)}
+              onError={() => {
+                if (heroVideoSrc !== FALLBACK_HERO_VIDEO) {
+                  setHeroVideoSrc(FALLBACK_HERO_VIDEO);
+                } else {
+                  setVideoFailed(true);
+                }
+              }}
+              className={`absolute inset-0 w-full h-full object-cover object-center scale-[1.12] origin-center transition-opacity duration-700 ease-out ${
+                videoReady ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+          )}
         </div>
 
         {/* Layer 2: Glowing Filaments Field (React Bits Pro Hero 24 WebGL Shader Overlay) */}
@@ -395,6 +426,8 @@ export const HomePage: React.FC = () => {
                   <img
                     src={spotlightImage}
                     alt={spotlightName}
+                    decoding="async"
+                    onError={onImageErrorFallback}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 ease-out"
                   />
                   <div className="absolute top-4 left-4 bg-black text-white text-[10px] uppercase font-bold tracking-widest px-3 py-1 rounded-none shadow-sm">
@@ -720,6 +753,8 @@ export const HomePage: React.FC = () => {
                   <img
                     src={item.image_url}
                     alt={item.title}
+                    decoding="async"
+                    onError={onImageErrorFallback}
                     className={`w-full h-full object-cover object-center transition-transform duration-700 ${
                       item.image_url?.includes('candles.jpg')
                         ? 'scale-[1.22] origin-[50%_68%] group-hover:scale-[1.28]'

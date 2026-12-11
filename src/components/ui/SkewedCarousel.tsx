@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, ShoppingBag, Eye, Star } from 'lucide-react'
 import { Product } from '../../types';
 import { useSettings } from '../../context/SettingsContext';
 import { useCart } from '../../context/CartContext';
+import { onImageErrorFallback } from '../../lib/media';
 
 interface SkewedCarouselProps {
   products: Product[];
@@ -181,6 +182,8 @@ export const SkewedCarousel: React.FC<SkewedCarouselProps> = ({
                         src={primaryImage}
                         alt={product.name}
                         loading="lazy"
+                        decoding="async"
+                        onError={onImageErrorFallback}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 ease-out"
                       />
 

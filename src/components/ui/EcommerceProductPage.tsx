@@ -21,6 +21,7 @@ import { useWishlist } from '../../context/WishlistContext';
 import { useSettings } from '../../context/SettingsContext';
 import { ProductCard, inspiredByMap } from '../ProductCard';
 import { ProductReviewsSection, StarRatingDisplay } from '../ProductReviewsSection';
+import { onImageErrorFallback } from '../../lib/media';
 
 interface EcommerceProductPageProps {
   product: Product;
@@ -264,6 +265,8 @@ export const EcommerceProductPage: React.FC<EcommerceProductPageProps> = ({
             <img
               src={currentImage.image_url}
               alt={currentImage.alt_text || product.name}
+              decoding="async"
+              onError={onImageErrorFallback}
               className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
             />
 
@@ -343,6 +346,9 @@ export const EcommerceProductPage: React.FC<EcommerceProductPageProps> = ({
                   <img
                     src={img.image_url}
                     alt={`${product.name} view ${idx + 1}`}
+                    loading="lazy"
+                    decoding="async"
+                    onError={onImageErrorFallback}
                     className="w-full h-full object-cover"
                   />
                 </button>

@@ -36,6 +36,7 @@ export const AdminHomepage: React.FC = () => {
   const [saved, setSaved] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [uploadingImage, setUploadingImage] = useState<string | null>(null);
+  const [uploadingVideo, setUploadingVideo] = useState<boolean>(false);
   const [previewMode, setPreviewMode] = useState(false);
   const [bestsellerSearch, setBestsellerSearch] = useState('');
   const [togglingBestsellerId, setTogglingBestsellerId] = useState<string | null>(null);
@@ -140,6 +141,25 @@ export const AdminHomepage: React.FC = () => {
       alert('Photo upload or optimization failed: ' + (err?.message || 'Please try another photo.'));
     } finally {
       setUploadingImage(null);
+      e.target.value = '';
+    }
+  };
+
+  const handleVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingVideo(true);
+    try {
+      const uploadedUrl = await dbService.uploadVideo(file);
+      setHasUnsavedChanges(true);
+      setContent((prev) => ({
+        ...prev,
+        hero: { ...prev.hero, video_url: uploadedUrl },
+      }));
+    } catch (err: any) {
+      alert('Video upload failed: ' + (err?.message || 'Please upload an MP4 under 25MB.'));
+    } finally {
+      setUploadingVideo(false);
       e.target.value = '';
     }
   };
@@ -528,24 +548,53 @@ export const AdminHomepage: React.FC = () => {
               {/* Background Video & Fallback Poster */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-neutral-200">
                 <div>
-                  <label className="block text-xs uppercase tracking-wider text-neutral-700 mb-1 font-medium flex items-center space-x-1.5">
-                    <Video className="w-3.5 h-3.5 text-black" />
-                    <span>Looping Video URL / Path (.mp4)</span>
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="flex items-center space-x-1.5 text-xs uppercase tracking-wider text-neutral-700 font-medium">
+                      <Video className="w-3.5 h-3.5 text-black" />
+                      <span>Looping Video URL / Path (.mp4)</span>
+                    </span>
+                    <div className="relative inline-flex items-center">
+                      <button
+                        type="button"
+                        disabled={uploadingVideo}
+                        className="px-2.5 py-1 text-[11px] bg-white border border-neutral-300 hover:border-black text-black rounded-sm flex items-center space-x-1 font-medium transition-colors shadow-xs"
+                      >
+                        {uploadingVideo ? (
+                          <>
+                            <RefreshCw className="w-3 h-3 animate-spin text-black" />
+                            <span>Uploading Video...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Upload className="w-3 h-3 text-black" />
+                            <span>Upload Video</span>
+                          </>
+                        )}
+                      </button>
+                      <input
+                        type="file"
+                        accept="video/mp4,video/webm,video/quicktime"
+                        disabled={uploadingVideo}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                        onChange={handleVideoUpload}
+                      />
+                    </div>
+                  </div>
                   <input
                     type="text"
                     value={content.hero.video_url}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      setHasUnsavedChanges(true);
                       setContent((prev) => ({
                         ...prev,
                         hero: { ...prev.hero, video_url: e.target.value },
-                      }))
-                    }
+                      }));
+                    }}
                     className="w-full bg-neutral-50 border border-neutral-200 rounded-sm px-3.5 py-2.5 text-xs text-black font-mono focus:outline-none focus:border-black"
                     placeholder="/videos/aleez-signature.mp4 or CDN video link"
                   />
                   <p className="text-[11px] text-neutral-500 mt-1">
-                    Defaults to bundled high-definition video at <code className="text-black font-semibold">/videos/aleez-signature.mp4</code>.
+                    Upload an MP4/WebM video (max 25MB) or keep <code className="text-black font-semibold">/videos/aleez-signature.mp4</code>.
                   </p>
                 </div>
 

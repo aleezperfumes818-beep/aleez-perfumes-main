@@ -6,6 +6,7 @@ import { inspiredByMap } from './ProductCard';
 import { useCart } from '../context/CartContext';
 import { useWishlist } from '../context/WishlistContext';
 import { useSettings } from '../context/SettingsContext';
+import { onImageErrorFallback } from '../lib/media';
 
 interface QuickViewModalProps {
   product: Product | null;
@@ -138,6 +139,8 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({ product, onClose
             <div className="relative aspect-square w-full rounded-sm overflow-hidden bg-white mb-3 border border-neutral-200">
               <img
                 src={images[selectedImageIndex]?.image_url}
+                decoding="async"
+                onError={onImageErrorFallback}
                 alt={product.name}
                 className="w-full h-full object-cover"
               />

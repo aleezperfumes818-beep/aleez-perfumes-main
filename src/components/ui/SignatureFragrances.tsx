@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Plus, Check, X, Star } from 'lucide-react';
 import { Product } from '../../types';
 import { useSettings } from '../../context/SettingsContext';
 import { useCart } from '../../context/CartContext';
+import { onImageErrorFallback } from '../../lib/media';
 
 export interface SignatureHotspot {
   id: string;
@@ -74,6 +75,8 @@ const SignatureProductCard: React.FC<SignatureProductCardProps> = ({
             src={primaryImage}
             alt={product.name}
             loading="lazy"
+            decoding="async"
+            onError={onImageErrorFallback}
             className={`w-full h-full object-cover object-center transition-opacity duration-200 ease-in-out ${
               hasSecondary ? 'group-hover/card:opacity-0' : 'group-hover/card:scale-[1.03] transition-transform duration-500'
             }`}
@@ -83,6 +86,8 @@ const SignatureProductCard: React.FC<SignatureProductCardProps> = ({
               src={secondaryImage}
               alt={`${product.name} alternate view`}
               loading="lazy"
+              decoding="async"
+              onError={onImageErrorFallback}
               className="absolute inset-0 w-full h-full object-cover object-center opacity-0 group-hover/card:opacity-100 transition-opacity duration-200 ease-in-out"
             />
           )}
@@ -332,6 +337,8 @@ export const SignatureFragrances: React.FC<SignatureFragrancesProps> = ({
                   alt={`${config.title || 'Signature Fragrances'} collection`}
                   className="w-full h-auto block object-cover"
                   loading="lazy"
+                  decoding="async"
+                  onError={onImageErrorFallback}
                 />
 
                 {resolvedHotspots.map((hs, idx) => {

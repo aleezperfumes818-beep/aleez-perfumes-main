@@ -5,6 +5,7 @@ import { Product } from '../types';
 import { useCart } from '../context/CartContext';
 import { useWishlist } from '../context/WishlistContext';
 import { useSettings } from '../context/SettingsContext';
+import { onImageErrorFallback } from '../lib/media';
 
 interface ProductCardProps {
   product: Product;
@@ -81,6 +82,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onQuickView }
         <img
           src={primaryImage}
           alt={`Luxury bottle of ${product.name} fragrance`}
+          decoding="async"
+          onError={onImageErrorFallback}
           className={`w-full h-full object-cover transition-all duration-700 ease-out group-hover:scale-105 ${
             secondaryImage !== primaryImage ? 'group-hover:opacity-0' : ''
           }`}
@@ -91,6 +94,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onQuickView }
           <img
             src={secondaryImage}
             alt={`Alternative flacon presentation of ${product.name}`}
+            decoding="async"
+            onError={onImageErrorFallback}
             className="absolute inset-0 w-full h-full object-cover transition-all duration-700 ease-out opacity-0 group-hover:opacity-100 group-hover:scale-105"
             loading="lazy"
           />

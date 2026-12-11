@@ -910,15 +910,16 @@ export const dbService = {
 
   // --- IMAGE UPLOAD HELPER ---
   async uploadImage(file: File): Promise<string> {
-    // 1. Client-side image optimization (downscales large 12-48MP mobile photos to crisp web resolution ~120-250KB)
-    const { base64Data, contentType } = await this.optimizeImageForUpload(file);
+    // 1. Client-side image optimization (downscales large 12-48MP mobile photos to crisp fast-loading resolution ~80-180KB)
+    const { base64Data, contentType } = await this.optimizeImageForUpload(file, 1200, 0.82);
     if (!base64Data) {
       throw new Error('Could not process selected image.');
     }
 
+    const cleanFileName = file.name ? file.name.replace(/\.[^/.]+$/, '') + '.jpg' : `photo_${Date.now()}.jpg`;
+
     // 2. Upload to Supabase Storage CDN via backend API (service role bypasses RLS)
     try {
-      const cleanFileName = file.name ? file.name.replace(/\.[^/.]+$/, "") + ".jpg" : `photo_${Date.now()}.jpg`;
       const authHeaders = await getAuthHeaders();
       const res = await fetch('/api/upload', {
         method: 'POST',
@@ -935,16 +936,71 @@ export const dbService = {
         if (json.url) {
           return json.url;
         }
-      } else {
-        const errJson = await res.json().catch(() => ({}));
-        console.warn('Backend image upload endpoint responded with status:', res.status, errJson);
       }
     } catch (err) {
-      console.warn('Backend image upload endpoint unreachable, falling back to local data URI:', err);
+      console.warn('Backend image upload endpoint unreachable, trying direct CDN:', err);
     }
 
-    // 3. Fallback: return optimized Base64 Data URL for preview and local storage
+    // 3. Direct Supabase Storage CDN upload fallback using logged-in admin session
+    if (supabase) {
+      try {
+        const resp = await fetch(base64Data);
+        const blob = await resp.blob();
+        const ext = contentType === 'image/svg+xml' ? 'svg' : 'jpg';
+        const filePath = `uploads/${Date.now()}-${Math.random().toString(36).slice(2, 9)}.${ext}`;
+        const { error: uploadErr } = await supabase.storage
+          .from('product-images')
+          .upload(filePath, blob, {
+            contentType: contentType || 'image/jpeg',
+            upsert: true,
+          });
+        if (!uploadErr) {
+          const { data: pubData } = supabase.storage.from('product-images').getPublicUrl(filePath);
+          if (pubData?.publicUrl) {
+            return pubData.publicUrl;
+          }
+        }
+      } catch (directErr) {
+        console.warn('Direct Supabase storage upload fallback failed:', directErr);
+      }
+    }
+
+    // 4. Final fallback: optimized Base64 Data URL for offline local preview
     return base64Data;
+  },
+
+  // --- VIDEO UPLOAD HELPER (DIRECT TO SUPABASE STORAGE CDN) ---
+  async uploadVideo(file: File): Promise<string> {
+    if (!file.type.startsWith('video/')) {
+      throw new Error('Please choose a valid video file (.mp4 or .webm).');
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      throw new Error('Video must be under 25MB for fast storefront loading.');
+    }
+    if (!supabase) {
+      throw new Error('Storage is offline. Please paste a hosted .mp4 URL instead.');
+    }
+
+    const rawExt = (file.name.split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const safeExt = ['mp4', 'webm', 'mov'].includes(rawExt) ? rawExt : 'mp4';
+    const filePath = `videos/${Date.now()}-${Math.random().toString(36).slice(2, 9)}.${safeExt}`;
+
+    const { error } = await supabase.storage
+      .from('product-images')
+      .upload(filePath, file, {
+        contentType: file.type || 'video/mp4',
+        upsert: true,
+      });
+
+    if (error) {
+      throw new Error(error.message || 'Video upload rejected by storage.');
+    }
+
+    const { data: pubData } = supabase.storage.from('product-images').getPublicUrl(filePath);
+    if (!pubData?.publicUrl) {
+      throw new Error('Could not resolve public CDN URL for uploaded video.');
+    }
+    return pubData.publicUrl;
   },
 
   async optimizeImageForUpload(file: File, maxDim = 1400, quality = 0.85): Promise<{ base64Data: string; contentType: string }> {
