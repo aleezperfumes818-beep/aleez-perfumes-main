@@ -1299,22 +1299,79 @@ app.post('/api/admin/homepage', adminLimiter, requireAdmin, async (req, res) => 
 });
 
 // --- 7B. ADMIN SETTINGS, COUPONS & SUBSCRIBERS MANAGEMENT ---
+const SECRET_SETTINGS_KEYS = [
+  'shiprocket_email',
+  'shiprocket_password',
+  'shiprocket',
+  'whatsapp_access_token',
+  'whatsapp_phone_number_id',
+  'whatsapp_bsp_api_key',
+  'whatsapp_bsp_endpoint',
+  'razorpay_key_secret',
+  'phonepe_client_secret',
+  'phonepe_salt_key',
+];
+
+const stripSettingsSecrets = (raw) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const clean = { ...raw };
+  for (const k of SECRET_SETTINGS_KEYS) {
+    delete clean[k];
+  }
+  return clean;
+};
+
+app.get('/api/admin/integrations/status', adminLimiter, requireAdmin, async (req, res) => {
+  const srEmail = (process.env.SHIPROCKET_EMAIL || '').trim();
+  const srPass = (process.env.SHIPROCKET_PASSWORD || '').trim();
+  const shiprocketConfigured =
+    Boolean(srEmail && srPass) &&
+    !srEmail.includes('example.com') &&
+    !srPass.includes('your_');
+
+  const metaToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
+  const metaPhoneId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
+  const bspKey = (process.env.WHATSAPP_BSP_API_KEY || '').trim();
+  const bspEndpoint = (process.env.WHATSAPP_BSP_ENDPOINT || '').trim();
+
+  const phonepeCfg = getPhonePeConfig();
+  return res.json({
+    success: true,
+    shiprocket: {
+      configured: shiprocketConfigured,
+    },
+    whatsapp: {
+      metaConfigured: Boolean(metaToken && metaPhoneId),
+      bspConfigured: Boolean(bspKey && bspEndpoint),
+    },
+    phonepe: {
+      configured: !phonepeCfg.isMock,
+      mode: phonepeCfg.mode,
+      env: phonepeCfg.env,
+    },
+    resend: {
+      configured: Boolean((process.env.RESEND_API_KEY || '').trim()),
+    },
+  });
+});
+
 app.post('/api/admin/settings', adminLimiter, requireAdmin, async (req, res) => {
   try {
     const { settings } = req.body;
     if (!settings) {
       return res.status(400).json({ error: 'Settings payload is required.' });
     }
+    const cleanSettings = stripSettingsSecrets(settings);
     if (supabase) {
       const { data, error } = await supabase
         .from('store_settings')
-        .upsert({ key: 'general', value: settings })
+        .upsert({ key: 'general', value: cleanSettings }, { onConflict: 'key' })
         .select('*')
         .single();
       if (error) return res.status(500).json({ error: error.message });
-      return res.json({ success: true, settings: data?.value || settings });
+      return res.json({ success: true, settings: stripSettingsSecrets(data?.value || cleanSettings) });
     }
-    return res.json({ success: true, settings });
+    return res.json({ success: true, settings: cleanSettings });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
@@ -1801,18 +1858,20 @@ app.delete('/api/admin/reviews/:id', adminLimiter, requireAdmin, async (req, res
 
 // --- 7. SHIPROCKET LOGISTICS & DELIVERY APIS ---
 
-// Test Shiprocket API Connection
-app.post('/api/shipping/shiprocket/test-connection', adminLimiter, async (req, res) => {
+// Test Shiprocket API Connection (uses server env vars; optional credentials evaluated in memory only)
+app.post('/api/shipping/shiprocket/test-connection', adminLimiter, requireAdmin, async (req, res) => {
   try {
-    const { email, password } = req.body;
-    const authResult = await getShiprocketToken({ email, password });
+    const { email, password } = req.body || {};
+    const authResult = await getShiprocketToken(
+      email && password ? { email, password } : {}
+    );
     if (authResult.token) {
       return res.json({ success: true, message: 'Connected to Shiprocket successfully!' });
     }
     return res.status(400).json({
       success: false,
       isMock: authResult.isMock,
-      error: authResult.error || 'Authentication rejected by Shiprocket',
+      error: authResult.error || 'Shiprocket server credentials (SHIPROCKET_EMAIL / SHIPROCKET_PASSWORD) are not configured.',
     });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
@@ -1827,8 +1886,7 @@ app.get('/api/shipping/calculate-rates', async (req, res) => {
       return res.status(400).json({ success: false, error: 'A valid 6-digit delivery pincode is required.' });
     }
 
-    let credentials = {};
-    let pickupPincode = '608306';
+    let pickupPincode = process.env.SHIPROCKET_PICKUP_PINCODE || '608306';
 
     if (supabase) {
       const { data: generalSettings } = await supabase
@@ -1838,28 +1896,16 @@ app.get('/api/shipping/calculate-rates', async (req, res) => {
         .maybeSingle();
 
       const val = generalSettings?.value || {};
-      if (val.shiprocket_email || val.shiprocket_password) {
-        credentials = {
-          email: val.shiprocket_email,
-          password: val.shiprocket_password,
-        };
-      } else if (val.shiprocket) {
-        credentials = val.shiprocket;
-      }
-
       if (val.shiprocket_pickup_pincode || val.pickup_pincode) {
         pickupPincode = val.shiprocket_pickup_pincode || val.pickup_pincode;
       }
     }
 
-    const rates = await calculateShiprocketRates(
-      {
-        pickupPincode,
-        deliveryPincode: String(pincode).trim(),
-        weight: Number(weight) || 0.45,
-      },
-      credentials
-    );
+    const rates = await calculateShiprocketRates({
+      pickupPincode,
+      deliveryPincode: String(pincode).trim(),
+      weight: Number(weight) || 0.45,
+    });
 
     return res.json(rates);
   } catch (err) {
@@ -1869,14 +1915,15 @@ app.get('/api/shipping/calculate-rates', async (req, res) => {
 });
 
 // Create Shiprocket Order / Allocate Courier
-app.post('/api/shipping/shiprocket/create-order', orderLimiter, async (req, res) => {
+app.post('/api/shipping/shiprocket/create-order', adminLimiter, requireAdmin, async (req, res) => {
   try {
     const { order, credentials } = req.body;
     if (!order || !order.order_number) {
       return res.status(400).json({ error: 'Order details are required.' });
     }
 
-    const shipmentResult = await createShiprocketOrder(order, credentials);
+    const safeOpts = { pickupLocation: credentials?.pickupLocation || process.env.SHIPROCKET_PICKUP_LOCATION || 'Primary' };
+    const shipmentResult = await createShiprocketOrder(order, safeOpts);
     if (!shipmentResult.success) {
       return res.status(400).json({ error: shipmentResult.error || 'Failed to dispatch shipment.' });
     }
@@ -1908,14 +1955,14 @@ app.post('/api/shipping/shiprocket/create-order', orderLimiter, async (req, res)
 });
 
 // Generate Shipping Label PDF
-app.post('/api/shipping/shiprocket/generate-label', orderLimiter, async (req, res) => {
+app.post('/api/shipping/shiprocket/generate-label', adminLimiter, requireAdmin, async (req, res) => {
   try {
-    const { shipmentId, credentials } = req.body;
+    const { shipmentId } = req.body;
     if (!shipmentId) {
       return res.status(400).json({ error: 'Shipment ID is required.' });
     }
 
-    const labelResult = await generateShippingLabel(shipmentId, credentials);
+    const labelResult = await generateShippingLabel(shipmentId, {});
     return res.json(labelResult);
   } catch (err) {
     return res.status(500).json({ error: err.message });
@@ -1975,14 +2022,14 @@ app.get('/api/whatsapp/abandoned-carts', adminLimiter, requireAdmin, async (req,
 });
 
 // Send WhatsApp Notification (Manual or System trigger)
-app.post('/api/whatsapp/send', orderLimiter, async (req, res) => {
+app.post('/api/whatsapp/send', adminLimiter, requireAdmin, async (req, res) => {
   try {
-    const { type, payload, config } = req.body;
+    const { type, payload } = req.body;
     if (!type || !payload) {
       return res.status(400).json({ error: 'Notification type and payload are required.' });
     }
 
-    const result = await sendWhatsAppNotification(type, payload, config);
+    const result = await sendWhatsAppNotification(type, payload, {});
     return res.json(result);
   } catch (err) {
     console.error('[WhatsApp API Error]:', err);

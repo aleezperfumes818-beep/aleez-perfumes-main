@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Settings, Save, CheckCircle, AlertCircle, RefreshCw, Users, ArrowRight, ShieldCheck, Truck, MessageCircle, Calculator, Search } from 'lucide-react';
 import { useSettings } from '../context/SettingsContext';
 import { shippingService } from '../lib/shippingService';
+import { getAuthHeaders } from '../lib/supabase';
 
 export const AdminSettings: React.FC = () => {
   const { settings, updateSettings } = useSettings();
@@ -23,14 +24,8 @@ export const AdminSettings: React.FC = () => {
     shipping_fee_type: settings.shipping_fee_type || 'live_shiprocket',
     announcement_bar: settings.announcement_bar || '',
     is_store_open: settings.is_store_open !== undefined ? settings.is_store_open : true,
-    shiprocket_email: settings.shiprocket_email || '',
-    shiprocket_password: settings.shiprocket_password || '',
     shiprocket_pickup_location: settings.shiprocket_pickup_location || 'Primary',
     shiprocket_pickup_pincode: settings.shiprocket_pickup_pincode || '608306',
-    whatsapp_phone_number_id: settings.whatsapp_phone_number_id || '',
-    whatsapp_access_token: settings.whatsapp_access_token || '',
-    whatsapp_bsp_api_key: settings.whatsapp_bsp_api_key || '',
-    whatsapp_bsp_endpoint: settings.whatsapp_bsp_endpoint || '',
   });
 
   // Sync form fields once Supabase store settings finish loading asynchronously
@@ -52,20 +47,19 @@ export const AdminSettings: React.FC = () => {
       shipping_fee_type: settings.shipping_fee_type || prev.shipping_fee_type,
       announcement_bar: settings.announcement_bar ?? prev.announcement_bar,
       is_store_open: settings.is_store_open !== undefined ? settings.is_store_open : prev.is_store_open,
-      shiprocket_email: settings.shiprocket_email || prev.shiprocket_email,
-      shiprocket_password: settings.shiprocket_password || prev.shiprocket_password,
       shiprocket_pickup_location: settings.shiprocket_pickup_location || prev.shiprocket_pickup_location,
       shiprocket_pickup_pincode: settings.shiprocket_pickup_pincode || prev.shiprocket_pickup_pincode,
-      whatsapp_phone_number_id: settings.whatsapp_phone_number_id || prev.whatsapp_phone_number_id,
-      whatsapp_access_token: settings.whatsapp_access_token || prev.whatsapp_access_token,
-      whatsapp_bsp_api_key: settings.whatsapp_bsp_api_key || prev.whatsapp_bsp_api_key,
-      whatsapp_bsp_endpoint: settings.whatsapp_bsp_endpoint || prev.whatsapp_bsp_endpoint,
     }));
   }, [settings]);
 
   const [saved, setSaved] = useState(false);
   const [loading, setLoading] = useState(false);
   const [testStatus, setTestStatus] = useState<{ testing: boolean; message?: string; success?: boolean } | null>(null);
+  const [integrationStatus, setIntegrationStatus] = useState<{
+    shiprocketConfigured?: boolean;
+    whatsappMetaConfigured?: boolean;
+    whatsappBspConfigured?: boolean;
+  }>({});
   const [phonepeStatus, setPhonepeStatus] = useState<{ checking: boolean; isMock?: boolean; mode?: string; env?: string; message?: string; success?: boolean }>({
     checking: false,
   });
@@ -81,6 +75,20 @@ export const AdminSettings: React.FC = () => {
             mode: d.mode,
             env: d.env,
           }));
+        }
+      })
+      .catch(() => {});
+
+    getAuthHeaders()
+      .then((headers) => fetch('/api/admin/integrations/status', { headers }))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.success) {
+          setIntegrationStatus({
+            shiprocketConfigured: d.shiprocket?.configured,
+            whatsappMetaConfigured: d.whatsapp?.metaConfigured,
+            whatsappBspConfigured: d.whatsapp?.bspConfigured,
+          });
         }
       })
       .catch(() => {});
@@ -136,16 +144,14 @@ export const AdminSettings: React.FC = () => {
   };
 
   const handleTestShiprocket = async () => {
-    if (!formData.shiprocket_email || !formData.shiprocket_password) {
-      setTestStatus({ testing: false, success: false, message: 'Please enter your Shiprocket email & password first.' });
-      return;
-    }
     setTestStatus({ testing: true });
-    const result = await shippingService.testConnection(formData.shiprocket_email, formData.shiprocket_password);
+    const result = await shippingService.testConnection();
     setTestStatus({
       testing: false,
       success: result.success,
-      message: result.success ? 'Successfully verified Shiprocket API connection!' : (result.error || 'Connection failed. Check credentials.'),
+      message: result.success
+        ? 'Successfully verified Shiprocket server API connection!'
+        : (result.error || 'Connection failed. Check SHIPROCKET_EMAIL & SHIPROCKET_PASSWORD in server env.'),
     });
   };
 
@@ -458,35 +464,25 @@ export const AdminSettings: React.FC = () => {
             Connect your <strong>Shiprocket</strong> account to allocate couriers, fetch live freight fees, generate AWB tracking barcodes, and track packages 24/7 across India.
           </p>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
-                Shiprocket Email ID
-              </label>
-              <input
-                type="email"
-                name="shiprocket_email"
-                placeholder="your-account@email.com"
-                value={formData.shiprocket_email}
-                onChange={handleChange}
-                className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none font-mono"
-              />
+          <div className="p-3.5 bg-stone-50 rounded-lg border border-luxury-border text-[11px] text-stone-700 space-y-1.5 font-mono">
+            <div className="flex items-center justify-between font-sans">
+              <span className="font-semibold text-xs text-luxury-dark">
+                Server Environment Variables (Vercel / <code className="font-mono">.env</code>)
+              </span>
+              <span
+                className={`text-[10px] uppercase font-mono px-2 py-0.5 rounded border ${
+                  integrationStatus.shiprocketConfigured
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                }`}
+              >
+                {integrationStatus.shiprocketConfigured ? 'Env Configured' : 'Simulation / Unconfigured'}
+              </span>
             </div>
+            <p>• SHIPROCKET_EMAIL &amp; SHIPROCKET_PASSWORD (stored strictly on server, never in store_settings)</p>
+          </div>
 
-            <div>
-              <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
-                Shiprocket Password
-              </label>
-              <input
-                type="password"
-                name="shiprocket_password"
-                placeholder="••••••••••••"
-                value={formData.shiprocket_password}
-                onChange={handleChange}
-                className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none font-mono"
-              />
-            </div>
-
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
                 Pickup Origin Pincode
@@ -501,24 +497,24 @@ export const AdminSettings: React.FC = () => {
                 className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none font-mono"
               />
             </div>
-          </div>
 
-          <div>
-            <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
-              Pickup Location Name in Shiprocket
-            </label>
-            <input
-              type="text"
-              name="shiprocket_pickup_location"
-              placeholder="Primary (or your exact Shiprocket pickup hub name)"
-              value={formData.shiprocket_pickup_location}
-              onChange={handleChange}
-              className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none font-mono"
-            />
-            <p className="text-[11px] text-stone-400 mt-1">
-              Must match the "Pickup Address Nickname" in your Shiprocket Settings (default is often "Primary").
-            </p>
+            <div>
+              <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
+                Pickup Location Name in Shiprocket
+              </label>
+              <input
+                type="text"
+                name="shiprocket_pickup_location"
+                placeholder="Primary (or your exact Shiprocket pickup hub name)"
+                value={formData.shiprocket_pickup_location}
+                onChange={handleChange}
+                className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none font-mono"
+              />
+            </div>
           </div>
+          <p className="text-[11px] text-stone-400">
+            Must match the "Pickup Address Nickname" in your Shiprocket Settings (default is often "Primary").
+          </p>
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
             <button
@@ -644,34 +640,26 @@ export const AdminSettings: React.FC = () => {
             Automatically notify customers on WhatsApp when an order is <strong>Confirmed</strong>, <strong>Dispatched</strong> with live tracking, <strong>Delivered</strong>, or <strong>Cancelled</strong>, and re-engage visitors who left items in their cart.
           </p>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
-                WhatsApp Phone Number ID (Meta Cloud API)
-              </label>
-              <input
-                type="text"
-                name="whatsapp_phone_number_id"
-                placeholder="e.g. 104859203847291"
-                value={formData.whatsapp_phone_number_id}
-                onChange={handleChange}
-                className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none font-mono"
-              />
+          <div className="p-3.5 bg-stone-50 rounded-lg border border-luxury-border text-[11px] text-stone-700 space-y-1.5 font-mono">
+            <div className="flex items-center justify-between font-sans">
+              <span className="font-semibold text-xs text-luxury-dark">
+                WhatsApp Cloud / BSP Credentials (Server Environment Only)
+              </span>
+              <span
+                className={`text-[10px] uppercase font-mono px-2 py-0.5 rounded border ${
+                  integrationStatus.whatsappMetaConfigured || integrationStatus.whatsappBspConfigured
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-neutral-100 text-neutral-600 border-neutral-300'
+                }`}
+              >
+                {integrationStatus.whatsappMetaConfigured
+                  ? 'Meta Cloud Active'
+                  : integrationStatus.whatsappBspConfigured
+                  ? 'BSP Webhook Active'
+                  : '1-Click Mode Only'}
+              </span>
             </div>
-
-            <div>
-              <label className="block text-xs uppercase tracking-wider text-stone-600 mb-1 font-medium">
-                System Access Token (Meta Permanent Token)
-              </label>
-              <input
-                type="password"
-                name="whatsapp_access_token"
-                placeholder="EAA..."
-                value={formData.whatsapp_access_token}
-                onChange={handleChange}
-                className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none font-mono"
-              />
-            </div>
+            <p>• WHATSAPP_PHONE_NUMBER_ID &amp; WHATSAPP_ACCESS_TOKEN (or WHATSAPP_BSP_ENDPOINT / WHATSAPP_BSP_API_KEY)</p>
           </div>
 
           <div className="p-3 bg-stone-50 rounded-lg border border-luxury-border text-xs text-stone-600 space-y-1">

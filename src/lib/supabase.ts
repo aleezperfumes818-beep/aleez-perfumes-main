@@ -716,6 +716,21 @@ export const dbService = {
 
   // --- SETTINGS ---
   async getSettings(): Promise<StoreSettings> {
+    const stripSecrets = (raw: any): StoreSettings => {
+      const merged: any = { ...initialSettings, ...(raw || {}) };
+      delete merged.shiprocket_email;
+      delete merged.shiprocket_password;
+      delete merged.shiprocket;
+      delete merged.whatsapp_access_token;
+      delete merged.whatsapp_phone_number_id;
+      delete merged.whatsapp_bsp_api_key;
+      delete merged.whatsapp_bsp_endpoint;
+      delete merged.razorpay_key_secret;
+      delete merged.phonepe_client_secret;
+      delete merged.phonepe_salt_key;
+      return merged as StoreSettings;
+    };
+
     if (supabase) {
       try {
         const { data, error } = await withTimeout(
@@ -727,18 +742,28 @@ export const dbService = {
         );
 
         if (!error && data && data.value) {
-          return { ...initialSettings, ...data.value };
+          return stripSecrets(data.value);
         }
       } catch (err) {
         console.warn('Supabase fetch settings failed, using stored/default', err);
       }
     }
-    return getFromStorage<StoreSettings>(STORAGE_KEYS.SETTINGS, initialSettings);
+    return stripSecrets(getFromStorage<StoreSettings>(STORAGE_KEYS.SETTINGS, initialSettings));
   },
 
   async saveSettings(settings: Partial<StoreSettings>): Promise<StoreSettings> {
     const current = await this.getSettings();
-    const updated = { ...current, ...settings };
+    const updated: any = { ...current, ...settings };
+    delete updated.shiprocket_email;
+    delete updated.shiprocket_password;
+    delete updated.shiprocket;
+    delete updated.whatsapp_access_token;
+    delete updated.whatsapp_phone_number_id;
+    delete updated.whatsapp_bsp_api_key;
+    delete updated.whatsapp_bsp_endpoint;
+    delete updated.razorpay_key_secret;
+    delete updated.phonepe_client_secret;
+    delete updated.phonepe_salt_key;
     saveToStorage(STORAGE_KEYS.SETTINGS, updated);
 
     let savedRemote = false;
