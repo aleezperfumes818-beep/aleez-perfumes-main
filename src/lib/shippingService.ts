@@ -1,4 +1,5 @@
 import { Order } from '../types';
+import { getAuthHeaders } from './supabase';
 
 export interface ShipmentResponse {
   success: boolean;
@@ -18,11 +19,12 @@ export const shippingService = {
   /**
    * Dispatch an order to Shiprocket
    */
-  async createShiprocketShipment(order: Order, credentials?: { email?: string; password?: string; pickupLocation?: string }): Promise<ShipmentResponse> {
+  async createShiprocketShipment(order: Order, credentials?: { pickupLocation?: string }): Promise<ShipmentResponse> {
     try {
+      const headers = await getAuthHeaders();
       const res = await fetch('/api/shipping/shiprocket/create-order', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ order, credentials }),
       });
 
@@ -55,9 +57,10 @@ export const shippingService = {
    */
   async generateShippingLabel(shipmentId: number | string): Promise<{ success: boolean; label_url?: string; error?: string }> {
     try {
+      const headers = await getAuthHeaders();
       const res = await fetch('/api/shipping/shiprocket/generate-label', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ shipmentId }),
       });
       return await res.json();
@@ -90,12 +93,13 @@ export const shippingService = {
   /**
    * Test Shiprocket credentials
    */
-  async testConnection(email: string, password: string): Promise<{ success: boolean; message?: string; error?: string }> {
+  async testConnection(email?: string, password?: string): Promise<{ success: boolean; message?: string; error?: string }> {
     try {
+      const headers = await getAuthHeaders();
       const res = await fetch('/api/shipping/shiprocket/test-connection', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        headers,
+        body: JSON.stringify(email && password ? { email, password } : {}),
       });
       return await res.json();
     } catch (err: any) {

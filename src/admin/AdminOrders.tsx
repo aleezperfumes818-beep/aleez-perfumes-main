@@ -42,8 +42,6 @@ export const AdminOrders: React.FC = () => {
     setDispatchingId(order.id);
     try {
       const res = await shippingService.createShiprocketShipment(order, {
-        email: settings.shiprocket_email,
-        password: settings.shiprocket_password,
         pickupLocation: settings.shiprocket_pickup_location,
       });
 

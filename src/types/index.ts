@@ -183,15 +183,9 @@ export interface StoreSettings {
   standard_shipping_fee: number;
   announcement_bar: string;
   is_store_open: boolean;
-  shiprocket_email?: string;
-  shiprocket_password?: string;
   shiprocket_pickup_location?: string;
   shiprocket_pickup_pincode?: string;
   shipping_fee_type?: 'free' | 'flat' | 'live_shiprocket';
-  whatsapp_access_token?: string;
-  whatsapp_phone_number_id?: string;
-  whatsapp_bsp_api_key?: string;
-  whatsapp_bsp_endpoint?: string;
 
   // Business, Footer & Contact Page Details
   legal_entity_name?: string;
