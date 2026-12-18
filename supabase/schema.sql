@@ -119,13 +119,20 @@ CREATE TABLE IF NOT EXISTS public.orders (
     shipping_pincode TEXT NOT NULL,
     subtotal NUMERIC(10,2) NOT NULL CHECK (subtotal >= 0),
     shipping_charge NUMERIC(10,2) DEFAULT 0 NOT NULL CHECK (shipping_charge >= 0),
+    discount_amount NUMERIC(10,2) DEFAULT 0 NOT NULL CHECK (discount_amount >= 0),
+    coupon_code TEXT,
     total_amount NUMERIC(10,2) NOT NULL CHECK (total_amount >= 0),
-    payment_method TEXT DEFAULT 'razorpay' NOT NULL,
+    payment_method TEXT DEFAULT 'phonepe' NOT NULL,
     payment_status payment_status_type DEFAULT 'pending' NOT NULL,
     order_status order_status_type DEFAULT 'pending' NOT NULL,
     razorpay_order_id TEXT,
     razorpay_payment_id TEXT,
     razorpay_signature TEXT,
+    awb_code TEXT,
+    courier_name TEXT,
+    tracking_url TEXT,
+    shiprocket_order_id TEXT,
+    shiprocket_shipment_id TEXT,
     notes TEXT,
     created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
@@ -140,12 +147,14 @@ CREATE INDEX IF NOT EXISTS idx_orders_payment_status ON public.orders(payment_st
 CREATE TABLE IF NOT EXISTS public.order_items (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     order_id UUID REFERENCES public.orders(id) ON DELETE CASCADE NOT NULL,
-    product_id UUID REFERENCES public.products(id) ON DELETE RESTRICT NOT NULL,
+    product_id UUID REFERENCES public.products(id) ON DELETE RESTRICT,
     product_name TEXT NOT NULL,
     product_image TEXT,
     unit_price NUMERIC(10,2) NOT NULL,
     quantity INTEGER NOT NULL CHECK (quantity > 0),
     total_price NUMERIC(10,2) NOT NULL,
+    selected_size TEXT,
+    custom_product_ref TEXT,
     created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
@@ -181,7 +190,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
 
--- Auto-create profile on auth.users sign-up
+-- Auto-create profile on auth.users sign-up (strictly customer role)
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -190,13 +199,36 @@ BEGIN
         NEW.id,
         NEW.email,
         COALESCE(NEW.raw_user_meta_data->>'full_name', ''),
-        COALESCE((NEW.raw_user_meta_data->>'role')::user_role, 'customer')
+        'customer'::user_role
     )
     ON CONFLICT (id) DO UPDATE
     SET email = EXCLUDED.email;
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
+
+-- Atomic stock decrement RPC restricted to service_role
+CREATE OR REPLACE FUNCTION public.decrement_product_stock(p_id UUID, p_qty INTEGER)
+RETURNS INTEGER AS $$
+DECLARE
+    v_remaining INTEGER;
+BEGIN
+    IF p_id IS NULL OR p_qty IS NULL OR p_qty <= 0 THEN
+        RETURN NULL;
+    END IF;
+
+    UPDATE public.products
+    SET stock_quantity = GREATEST(0, stock_quantity - p_qty),
+        updated_at = timezone('utc'::text, now())
+    WHERE id = p_id
+    RETURNING stock_quantity INTO v_remaining;
+
+    RETURN v_remaining;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
+
+REVOKE ALL ON FUNCTION public.decrement_product_stock(UUID, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.decrement_product_stock(UUID, INTEGER) TO service_role;
 
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
@@ -261,8 +293,8 @@ CREATE POLICY "Users can view own wishlist" ON public.wishlist FOR SELECT USING 
 CREATE POLICY "Users can add to wishlist" ON public.wishlist FOR INSERT WITH CHECK (auth.uid() = user_id);
 CREATE POLICY "Users can delete from wishlist" ON public.wishlist FOR DELETE USING (auth.uid() = user_id);
 
--- Store Settings: Anyone can read, only Admins can update
-CREATE POLICY "Anyone can read store settings" ON public.store_settings FOR SELECT USING (true);
+-- Store Settings: Public can only read safe storefront keys; Admins can manage all
+CREATE POLICY "Public can read safe storefront settings" ON public.store_settings FOR SELECT USING (key IN ('general', 'homepage') OR public.is_admin());
 CREATE POLICY "Admins can manage store settings" ON public.store_settings FOR ALL USING (public.is_admin());
 
 -- 13. STORAGE BUCKET CONFIGURATION (for Supabase Storage)

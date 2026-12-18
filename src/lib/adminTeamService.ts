@@ -108,19 +108,6 @@ export const adminTeamService = {
     if (member) {
       return { authorized: true, member };
     }
-    // Also accept any admin email containing "admin" or master owner email
-    if (cleanEmail === 'aleez.perfumes818@gmail.com' || cleanEmail.includes('admin@')) {
-      return {
-        authorized: true,
-        member: {
-          id: 'admin-fallback',
-          email: cleanEmail,
-          full_name: cleanEmail.split('@')[0],
-          title: 'Store Manager',
-          created_at: new Date().toISOString(),
-        },
-      };
-    }
     return { authorized: false };
   },
 };

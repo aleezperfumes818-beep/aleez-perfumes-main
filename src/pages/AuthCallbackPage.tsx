@@ -45,13 +45,15 @@ export const AuthCallbackPage: React.FC = () => {
           if (isMounted) {
             setStatus('success');
 
-            // Dispatch branded luxury welcome email via Resend
+            // Dispatch branded luxury welcome email via Resend (authenticated session token)
             try {
               fetch('/api/emails/welcome', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${session.access_token}`,
+                },
                 body: JSON.stringify({
-                  email: session.user.email,
                   name: session.user.user_metadata?.full_name || '',
                 }),
               }).catch((e) => console.warn('Welcome email trigger:', e));
@@ -62,7 +64,7 @@ export const AuthCallbackPage: React.FC = () => {
             // Brief pause to allow user to see confirmation before redirecting
             setTimeout(() => {
               const rawRedirect = searchParams.get('redirect');
-              const defaultTarget = isAdmin || session.user.user_metadata?.role === 'admin' ? '/admin' : '/account';
+              const defaultTarget = isAdmin ? '/admin' : '/account';
               const safeDestination = sanitizeRedirectPath(rawRedirect, defaultTarget);
               navigate(safeDestination, { replace: true });
             }, 1200);

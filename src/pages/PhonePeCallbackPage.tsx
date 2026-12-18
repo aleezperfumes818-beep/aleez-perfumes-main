@@ -110,8 +110,8 @@ export const PhonePeCallbackPage: React.FC = () => {
         data.message || 'PhonePe payment could not be completed. Your bag items have been preserved.'
       );
     } catch (err) {
-      // Offline / Vite-only simulation fallback when backend is unreachable and ?mock=true
-      if (searchParams.get('mock') === 'true' && pendingOrderSnapshot) {
+      // Offline / Vite-only simulation fallback ONLY in local dev mode when backend is unreachable
+      if (import.meta.env.DEV && searchParams.get('mock') === 'true' && pendingOrderSnapshot) {
         const simOrder: Order = {
           ...pendingOrderSnapshot,
           payment_method: 'phonepe',

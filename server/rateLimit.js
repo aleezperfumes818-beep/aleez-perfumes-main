@@ -29,17 +29,21 @@ if (cleanupTimer.unref) {
  * Resolves reliable client IP address across reverse proxies (Vercel, Cloudflare, NGINX)
  */
 export const getClientIp = (req) => {
-  const cfIp = req.headers['cf-connecting-ip'];
-  if (cfIp) return typeof cfIp === 'string' ? cfIp.trim() : cfIp[0].trim();
-
-  const forwarded = req.headers['x-forwarded-for'];
-  if (forwarded) {
-    const ips = typeof forwarded === 'string' ? forwarded.split(',') : forwarded;
-    return ips[0].trim();
+  // Prefer Vercel's trusted edge header (cannot be spoofed by end clients)
+  const vercelIp = req.headers['x-vercel-forwarded-for'];
+  if (vercelIp) {
+    const ips = typeof vercelIp === 'string' ? vercelIp.split(',') : vercelIp;
+    return ips[ips.length - 1].trim();
   }
 
   const realIp = req.headers['x-real-ip'];
   if (realIp) return typeof realIp === 'string' ? realIp.trim() : realIp[0].trim();
+
+  const forwarded = req.headers['x-forwarded-for'];
+  if (forwarded) {
+    const ips = typeof forwarded === 'string' ? forwarded.split(',') : forwarded;
+    return ips[ips.length - 1].trim();
+  }
 
   return req.ip || req.connection?.remoteAddress || req.socket?.remoteAddress || '127.0.0.1';
 };

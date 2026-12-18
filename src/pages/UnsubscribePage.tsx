@@ -1,23 +1,47 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Mail, CheckCircle2, ShieldCheck, ArrowRight, BellOff } from 'lucide-react';
 
 export const UnsubscribePage: React.FC = () => {
-  const [email, setEmail] = useState('');
+  const [searchParams] = useSearchParams();
+  const [email, setEmail] = useState(() => searchParams.get('email') || '');
   const [unsubscribeReason, setUnsubscribeReason] = useState('');
   const [unsubscribedAll, setUnsubscribedAll] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const handleUnsubscribe = (e: React.FormEvent) => {
+  useEffect(() => {
+    const qEmail = searchParams.get('email');
+    if (qEmail) {
+      setEmail(qEmail);
+    }
+  }, [searchParams]);
+
+  const handleUnsubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim()) return;
+    const cleanEmail = email.toLowerCase().trim();
+    if (!cleanEmail) return;
 
     setIsSubmitting(true);
-    setTimeout(() => {
+    setErrorMsg(null);
+
+    try {
+      const res = await fetch('/api/newsletter/unsubscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail, reason: unsubscribeReason }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        setErrorMsg(data.error || 'Could not process unsubscribe request. Please try again.');
+        setIsSubmitting(false);
+        return;
+      }
+
       try {
         const unsubs = JSON.parse(localStorage.getItem('aleez_unsubscribed_emails') || '[]');
-        if (!unsubs.includes(email.toLowerCase().trim())) {
-          unsubs.push(email.toLowerCase().trim());
+        if (!unsubs.includes(cleanEmail)) {
+          unsubs.push(cleanEmail);
           localStorage.setItem('aleez_unsubscribed_emails', JSON.stringify(unsubs));
         }
       } catch {
@@ -25,8 +49,11 @@ export const UnsubscribePage: React.FC = () => {
       }
 
       setUnsubscribedAll(true);
+    } catch {
+      setErrorMsg('Connection issue. Please check your network and try again.');
+    } finally {
       setIsSubmitting(false);
-    }, 600);
+    }
   };
 
   return (
@@ -140,6 +167,10 @@ export const UnsubscribePage: React.FC = () => {
                 <li>You may re-subscribe at any time from our homepage.</li>
               </ul>
             </div>
+
+            {errorMsg && (
+              <p className="text-xs text-red-600 font-light">{errorMsg}</p>
+            )}
 
             <button
               type="submit"

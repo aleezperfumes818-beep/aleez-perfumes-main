@@ -194,8 +194,6 @@ export const CheckoutPage: React.FC = () => {
               pincode: cleanPincode,
             },
             couponCode: appliedCoupon?.code || '',
-            discountAmount: discountAmount || 0,
-            shippingCharge: shippingCharge,
             redirectBaseUrl: window.location.origin,
             userId: user?.id || null,
           }),
@@ -205,10 +203,15 @@ export const CheckoutPage: React.FC = () => {
           phonepeData = await res.json();
         } else {
           const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || 'Server rejected order creation');
+          const serverErr: any = new Error(errData.error || 'Server rejected order creation');
+          serverErr.isServerRejection = true;
+          throw serverErr;
         }
       } catch (err: any) {
-        console.warn('Backend PhonePe API unavailable, invoking local simulation checkout:', err);
+        if (err?.isServerRejection || import.meta.env.PROD) {
+          throw err;
+        }
+        console.warn('Backend PhonePe API unavailable in dev mode, invoking local simulation checkout:', err);
         const orderNum = `ALZ-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
         phonepeData = {
           success: true,

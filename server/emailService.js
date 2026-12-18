@@ -298,10 +298,10 @@ export const sendOrderConfirmationEmail = async ({ order, items = [], customer, 
           Shipping Destination:
         </strong>
         <p style="margin: 0; line-height: 1.5; color: #444;">
-          ${customer.name}<br>
-          ${shippingAddress.address}<br>
-          ${shippingAddress.city}, ${shippingAddress.state} - ${shippingAddress.pincode}<br>
-          Phone: ${customer.phone}
+          ${escapeHtml(customer.name)}<br>
+          ${escapeHtml(shippingAddress.address)}<br>
+          ${escapeHtml(shippingAddress.city)}, ${escapeHtml(shippingAddress.state)} - ${escapeHtml(shippingAddress.pincode)}<br>
+          Phone: ${escapeHtml(customer.phone)}
         </p>
       </div>
 
@@ -373,7 +373,7 @@ export const sendAdminOrderNotificationEmail = async ({ order, items = [], custo
     const { data, error } = await resend.emails.send({
       from: DEFAULT_SENDER,
       to: STORE_ADMIN_EMAIL,
-      subject: `[NEW ORDER] #${order.order_number} — &#8377;${order.total_amount} from ${customer.name}`,
+      subject: `[NEW ORDER] #${escapeHtml(order.order_number)} — ₹${Number(order.total_amount || 0).toLocaleString('en-IN')} from ${String(customer.name || '').replace(/[\r\n]+/g, ' ')}`,
       html,
     });
     return { success: !error, id: data?.id };
@@ -515,12 +515,16 @@ export const sendNewReleaseBroadcastEmail = async ({ product, email }) => {
     return { success: false, error: 'Resend API key not configured' };
   }
 
-  const primaryImage =
+  const rawImg =
     (product.images && product.images.length > 0 ? product.images[0].image_url : null) ||
     product.image_url ||
-    'https://www.aleezperfumes.in/logo.png';
+    '';
+  const primaryImage =
+    typeof rawImg === 'string' && /^https?:\/\//i.test(rawImg)
+      ? escapeHtml(rawImg)
+      : 'https://www.aleezperfumes.in/logo.png';
 
-  const productUrl = `https://www.aleezperfumes.in/product/${product.slug || product.id}`;
+  const productUrl = `https://www.aleezperfumes.in/product/${encodeURIComponent(product.slug || product.id)}`;
   const priceFormatted = product.price ? `&#8377;${Number(product.price).toLocaleString('en-IN')}` : '';
 
   const notesHtml = [

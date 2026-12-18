@@ -1,4 +1,5 @@
 import { Order } from '../types';
+import { getAuthHeaders } from './supabase';
 
 export type WhatsAppTrigger = 'ORDER_PLACED' | 'ORDER_SHIPPED' | 'ORDER_DELIVERED' | 'ORDER_CANCELLED' | 'ABANDONED_CART';
 
@@ -110,9 +111,10 @@ export const whatsappService = {
    */
   async sendAutomatedMessage(type: WhatsAppTrigger, data: WhatsAppNotificationPayload): Promise<{ success: boolean; directLink?: string; error?: string }> {
     try {
+      const headers = await getAuthHeaders();
       const res = await fetch('/api/whatsapp/send', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ type, payload: data }),
       });
       return await res.json();

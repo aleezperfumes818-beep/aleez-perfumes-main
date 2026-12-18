@@ -110,6 +110,298 @@ const fallbackProducts = [
 // In-memory orders store for development persistence
 const serverOrders = new Map();
 
+// --- HELPER UTILITIES ---
+const isValidUUID = (id) =>
+  typeof id === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+
+const isAllowedUrlOrigin = (rawUrl) => {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl);
+    const cleanOrigin = normalizeOrigin(parsed.origin);
+    return (
+      staticAllowedOrigins.includes(cleanOrigin) ||
+      /^https:\/\/aleez-perfumes[a-z0-9-]*\.vercel\.app$/.test(cleanOrigin)
+    );
+  } catch {
+    return false;
+  }
+};
+
+const DEV_FALLBACK_COUPONS = [
+  { code: 'WELCOME10', discount_type: 'percentage', discount_value: 10, min_order_amount: 0, is_active: true },
+  { code: 'ALEEZ10', discount_type: 'percentage', discount_value: 10, min_order_amount: 0, is_active: true },
+  { code: 'ALEEZ15', discount_type: 'percentage', discount_value: 15, min_order_amount: 1999, is_active: true },
+  { code: 'LUXURY20', discount_type: 'percentage', discount_value: 20, min_order_amount: 2999, is_active: true },
+  { code: 'EXTRAIT200', discount_type: 'fixed', discount_value: 200, min_order_amount: 1499, is_active: true },
+  { code: 'FREESHIP', discount_type: 'free_shipping', discount_value: 0, min_order_amount: 0, is_active: true },
+];
+
+const computeServerShippingCharge = async ({ storeGeneralSettings, deliveryPincode, isFreeShipping }) => {
+  if (isFreeShipping) return 0;
+
+  const feeType = storeGeneralSettings?.shipping_fee_type || 'live_shiprocket';
+  if (feeType === 'free') return 0;
+
+  const standardFee = Math.max(0, Number(storeGeneralSettings?.standard_shipping_fee ?? 48) || 0);
+  if (feeType === 'flat') return standardFee;
+
+  if (deliveryPincode && /^\d{6}$/.test(deliveryPincode)) {
+    try {
+      const pickupPincode =
+        storeGeneralSettings?.shiprocket_pickup_pincode ||
+        storeGeneralSettings?.pickup_pincode ||
+        process.env.SHIPROCKET_PICKUP_PINCODE ||
+        '608306';
+      const quote = await calculateShiprocketRates({
+        pickupPincode,
+        deliveryPincode,
+        weight: 0.45,
+      });
+      if (quote?.success && Number.isFinite(Number(quote.rate)) && Number(quote.rate) >= 0) {
+        return Math.round(Number(quote.rate));
+      }
+    } catch (err) {
+      console.warn('[Shipping] Live rate quote fallback:', err?.message);
+    }
+  }
+
+  return standardFee;
+};
+
+const decrementOrderItemsStock = async (items) => {
+  if (!Array.isArray(items)) return;
+
+  if (supabase) {
+    for (const item of items) {
+      if (!isValidUUID(item.product_id)) continue;
+      const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
+      const { error: rpcErr } = await supabase.rpc('decrement_product_stock', {
+        p_id: item.product_id,
+        p_qty: qty,
+      });
+      if (rpcErr) {
+        const { data: prod } = await supabase
+          .from('products')
+          .select('stock_quantity')
+          .eq('id', item.product_id)
+          .single();
+        if (prod) {
+          const newStock = Math.max(0, prod.stock_quantity - qty);
+          await supabase.from('products').update({ stock_quantity: newStock }).eq('id', item.product_id);
+        }
+      }
+    }
+    return;
+  }
+
+  for (const item of items) {
+    const p = fallbackProducts.find((fp) => fp.id === item.product_id);
+    if (p) {
+      p.stock_quantity = Math.max(0, p.stock_quantity - (Number(item.quantity) || 1));
+    }
+  }
+};
+
+const markCouponUsedIfNeeded = async (couponCode) => {
+  if (!supabase || !couponCode) return;
+  try {
+    const { data } = await supabase
+      .from('store_settings')
+      .select('value')
+      .eq('key', 'coupons')
+      .maybeSingle();
+    if (!Array.isArray(data?.value)) return;
+
+    const targetCode = String(couponCode).trim().toUpperCase();
+    let changed = false;
+    const updatedCoupons = data.value.map((c) => {
+      if (!c || !c.code || c.code.toUpperCase() !== targetCode) return c;
+      changed = true;
+      const nextUsage = (Number(c.usage_count) || 0) + 1;
+      // Single-use private store credits deactivate once redeemed
+      const shouldDeactivate = c.visibility === 'private' || targetCode.startsWith('CREDIT');
+      return {
+        ...c,
+        usage_count: nextUsage,
+        is_active: shouldDeactivate ? false : c.is_active,
+      };
+    });
+
+    if (changed) {
+      await supabase
+        .from('store_settings')
+        .upsert({ key: 'coupons', value: updatedCoupons, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+    }
+  } catch (err) {
+    console.warn('[Coupons] Failed to record coupon usage:', err?.message);
+  }
+};
+
+const dispatchOrderPaidNotifications = async (resolvedOrder) => {
+  if (!resolvedOrder) return;
+  const emailItems = resolvedOrder.order_items || resolvedOrder.items || [];
+  const customerInfo = {
+    name: resolvedOrder.customer_name || 'Customer',
+    email: resolvedOrder.customer_email,
+    phone: resolvedOrder.customer_phone || '',
+  };
+  const shippingInfo = {
+    address: resolvedOrder.shipping_address || '',
+    city: resolvedOrder.shipping_city || '',
+    state: resolvedOrder.shipping_state || '',
+    pincode: resolvedOrder.shipping_pincode || '',
+  };
+
+  const notificationTasks = [];
+
+  if (customerInfo.email) {
+    notificationTasks.push(
+      sendOrderConfirmationEmail({
+        order: resolvedOrder,
+        items: emailItems,
+        customer: customerInfo,
+        shippingAddress: shippingInfo,
+      }).catch((err) => console.warn('[EmailService] Order confirmation email error:', err))
+    );
+  }
+
+  if (resolvedOrder.customer_phone) {
+    notificationTasks.push(
+      sendWhatsAppNotification('ORDER_PLACED', resolvedOrder).catch((err) =>
+        console.warn('[WhatsAppService] Automated order confirmation notice:', err.message)
+      )
+    );
+  }
+
+  notificationTasks.push(
+    sendAdminOrderNotificationEmail({
+      order: resolvedOrder,
+      items: emailItems,
+      customer: customerInfo,
+    }).catch((err) => console.warn('[EmailService] Admin order notification error:', err))
+  );
+
+  await Promise.allSettled(notificationTasks);
+};
+
+// Idempotent payment finalization shared by /verify-payment and /webhook
+const finalizePaidOrder = async ({ orderNumber, paymentId, paymentRef, paidAmountPaisa }) => {
+  const cachedOrder = serverOrders.get(orderNumber);
+
+  if (supabase) {
+    const { data: existingOrder } = await supabase
+      .from('orders')
+      .select('*, order_items(*)')
+      .eq('order_number', orderNumber)
+      .maybeSingle();
+
+    if (!existingOrder) {
+      return { notFound: true };
+    }
+
+    if (existingOrder.payment_status === 'paid') {
+      return {
+        alreadyPaid: true,
+        order: { ...existingOrder, items: existingOrder.order_items || [] },
+      };
+    }
+
+    const expectedPaisa = Math.round(Number(existingOrder.total_amount || 0) * 100);
+    if (
+      paidAmountPaisa !== undefined &&
+      paidAmountPaisa !== null &&
+      Number(paidAmountPaisa) > 0 &&
+      Math.abs(Number(paidAmountPaisa) - expectedPaisa) > 100
+    ) {
+      return {
+        amountMismatch: true,
+        expectedPaisa,
+        paidAmountPaisa: Number(paidAmountPaisa),
+      };
+    }
+
+    // Conditional update prevents race-condition double stock decrement
+    const { data: updatedOrder, error: updateErr } = await supabase
+      .from('orders')
+      .update({
+        payment_method: 'phonepe',
+        payment_status: 'paid',
+        order_status: 'confirmed',
+        razorpay_payment_id: paymentId,
+        razorpay_signature: paymentRef,
+      })
+      .eq('order_number', orderNumber)
+      .neq('payment_status', 'paid')
+      .select('*, order_items(*)')
+      .maybeSingle();
+
+    if (updateErr || !updatedOrder) {
+      const { data: refetched } = await supabase
+        .from('orders')
+        .select('*, order_items(*)')
+        .eq('order_number', orderNumber)
+        .maybeSingle();
+      if (refetched?.payment_status === 'paid') {
+        return {
+          alreadyPaid: true,
+          order: { ...refetched, items: refetched.order_items || [] },
+        };
+      }
+      throw new Error(updateErr?.message || 'Unable to confirm order state.');
+    }
+
+    const resolvedItems = updatedOrder.order_items?.length
+      ? updatedOrder.order_items
+      : cachedOrder?.items || [];
+
+    const resolvedOrder = {
+      ...updatedOrder,
+      items: resolvedItems,
+      phonepe_transaction_id: paymentId,
+      phonepe_order_id: updatedOrder.razorpay_order_id,
+    };
+
+    await decrementOrderItemsStock(resolvedItems);
+    await markCouponUsedIfNeeded(updatedOrder.coupon_code || cachedOrder?.coupon_code);
+    await dispatchOrderPaidNotifications(resolvedOrder);
+
+    return { order: resolvedOrder, transitioned: true };
+  }
+
+  if (cachedOrder) {
+    if (cachedOrder.payment_status === 'paid') {
+      return { alreadyPaid: true, order: cachedOrder };
+    }
+
+    const expectedPaisa = Math.round(Number(cachedOrder.total_amount || 0) * 100);
+    if (
+      paidAmountPaisa !== undefined &&
+      paidAmountPaisa !== null &&
+      Number(paidAmountPaisa) > 0 &&
+      Math.abs(Number(paidAmountPaisa) - expectedPaisa) > 100
+    ) {
+      return { amountMismatch: true, expectedPaisa, paidAmountPaisa: Number(paidAmountPaisa) };
+    }
+
+    cachedOrder.payment_status = 'paid';
+    cachedOrder.order_status = 'confirmed';
+    cachedOrder.payment_method = 'phonepe';
+    cachedOrder.razorpay_payment_id = paymentId;
+    cachedOrder.phonepe_transaction_id = paymentId;
+    cachedOrder.razorpay_signature = paymentRef;
+
+    await decrementOrderItemsStock(cachedOrder.items);
+    serverOrders.set(orderNumber, cachedOrder);
+    await dispatchOrderPaidNotifications(cachedOrder);
+
+    return { order: cachedOrder, transitioned: true };
+  }
+
+  return { order: null };
+};
+
 // --- ADMIN AUTHORIZATION MIDDLEWARE ---
 // Validates Supabase JWT and ensures caller possesses the verified 'admin' role in public.profiles
 const requireAdmin = async (req, res, next) => {
@@ -183,7 +475,7 @@ app.get('/api/phonepe/status', async (req, res) => {
 
 app.post('/api/phonepe/create-order', orderLimiter, async (req, res) => {
   try {
-    const { items, customer, shippingAddress, couponCode, discountAmount, redirectBaseUrl, userId } = req.body;
+    const { items, customer, shippingAddress, couponCode, redirectBaseUrl, userId } = req.body;
 
     if (!items || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: 'Cart is empty or invalid.' });
@@ -236,20 +528,27 @@ app.post('/api/phonepe/create-order', orderLimiter, async (req, res) => {
         (item.productId.startsWith('custom-scent-') || item.productId.startsWith('custom-'));
 
       if (isCustomFragrance) {
+        const requestedQty = Number(item.quantity);
+        if (!Number.isInteger(requestedQty) || requestedQty <= 0 || requestedQty > 50) {
+          return res.status(400).json({ error: 'Invalid quantity for bespoke fragrance.' });
+        }
         const is100ml = item.selected_size === '100ml' || item.size === '100ml' || item.volume_ml === 100;
         const p50Custom = Number(storeGeneralSettings?.custom_scent_price_50ml) || 2499;
         const p100Custom = Number(storeGeneralSettings?.custom_scent_price_100ml) || 3499;
         const customPrice = is100ml ? p100Custom : p50Custom;
-        const requestedQty = Math.max(1, parseInt(item.quantity, 10) || 1);
         const itemTotal = customPrice * requestedQty;
         validatedSubtotal += itemTotal;
         validatedItems.push({
-          product_id: item.productId,
-          product_name: item.name || `Bespoke Custom Eau de Parfum (${is100ml ? '100ML' : '50ML'})`,
+          product_id: sanitizeText(item.productId, 80),
+          product_name: sanitizeText(
+            item.name || `Bespoke Custom Eau de Parfum (${is100ml ? '100ML' : '50ML'})`,
+            140
+          ),
           unit_price: customPrice,
           quantity: requestedQty,
           total_price: itemTotal,
-          product_image: item.image || '',
+          product_image: typeof item.image === 'string' && /^https?:\/\//i.test(item.image) ? item.image.slice(0, 500) : '',
+          selected_size: is100ml ? '100ML' : '50ML',
         });
         continue;
       }
@@ -257,6 +556,9 @@ app.post('/api/phonepe/create-order', orderLimiter, async (req, res) => {
       let product = null;
 
       if (supabase) {
+        if (!isValidUUID(item.productId)) {
+          return res.status(400).json({ error: `Invalid product identifier: ${sanitizeText(String(item.name || ''), 60)}` });
+        }
         const { data, error } = await supabase
           .from('products')
           .select('id, name, price, sale_price, stock_quantity, is_active, description')
@@ -268,23 +570,20 @@ app.post('/api/phonepe/create-order', orderLimiter, async (req, res) => {
         }
         product = data;
       } else {
-        // Fallback store
-        product = fallbackProducts.find((p) => p.id === item.productId) || {
-          id: item.productId,
-          name: item.name,
-          price: item.price || 1999,
-          sale_price: item.salePrice || null,
-          stock_quantity: 50,
-          is_active: true,
-        };
+        // Fallback store (only use server-known catalog prices)
+        const knownFallback = fallbackProducts.find((p) => p.id === item.productId);
+        if (!knownFallback) {
+          return res.status(404).json({ error: `Product not found: ${sanitizeText(String(item.name || item.productId), 60)}` });
+        }
+        product = knownFallback;
       }
 
       if (product.is_active === false) {
         return res.status(400).json({ error: `${product.name} is currently inactive.` });
       }
 
-      const requestedQty = parseInt(item.quantity, 10);
-      if (requestedQty <= 0) {
+      const requestedQty = Number(item.quantity);
+      if (!Number.isInteger(requestedQty) || requestedQty <= 0 || requestedQty > 50) {
         return res.status(400).json({ error: `Invalid quantity for ${product.name}.` });
       }
 
@@ -368,7 +667,7 @@ app.post('/api/phonepe/create-order', orderLimiter, async (req, res) => {
       });
     }
 
-    // Coupon and Discount Validation (Synced with Supabase store_settings coupons)
+    // Strict Server-Side Coupon & Discount Validation (Never trust client discountAmount)
     let validatedDiscount = 0;
     let isFreeShipping = false;
     const cleanCouponCode =
@@ -377,51 +676,52 @@ app.post('/api/phonepe/create-order', orderLimiter, async (req, res) => {
         : null;
 
     if (cleanCouponCode) {
-      const claimedDiscount = Math.max(0, parseInt(discountAmount, 10) || 0);
-      const dbCoupon = Array.isArray(storeCouponsList)
-        ? storeCouponsList.find((c) => c && c.code && c.code.toUpperCase() === cleanCouponCode)
-        : null;
+      const activeCouponSource = Array.isArray(storeCouponsList)
+        ? storeCouponsList
+        : DEV_FALLBACK_COUPONS;
+      const dbCoupon = activeCouponSource.find(
+        (c) => c && c.code && c.code.toUpperCase() === cleanCouponCode
+      );
 
-      if (dbCoupon) {
-        const notExpired = !dbCoupon.expires_at || new Date(dbCoupon.expires_at).getTime() >= Date.now();
-        const meetsMinSpend = !dbCoupon.min_order_amount || validatedSubtotal >= Number(dbCoupon.min_order_amount);
-        if (dbCoupon.is_active !== false && notExpired && meetsMinSpend) {
-          if (dbCoupon.discount_type === 'free_shipping') {
-            isFreeShipping = true;
-          } else if (dbCoupon.discount_type === 'percentage') {
-            validatedDiscount = Math.round((validatedSubtotal * Number(dbCoupon.discount_value || 0)) / 100);
-          } else if (dbCoupon.discount_type === 'fixed') {
-            validatedDiscount = Math.min(validatedSubtotal, Number(dbCoupon.discount_value || 0));
-          }
-        }
-      } else if (cleanCouponCode === 'FREESHIP') {
+      if (!dbCoupon) {
+        return res.status(400).json({ error: `Invalid coupon code "${cleanCouponCode}".` });
+      }
+      if (dbCoupon.is_active === false) {
+        return res.status(400).json({ error: `Coupon "${dbCoupon.code}" is inactive or already redeemed.` });
+      }
+      if (dbCoupon.expires_at && new Date(dbCoupon.expires_at).getTime() < Date.now()) {
+        return res.status(400).json({ error: `Coupon "${dbCoupon.code}" has expired.` });
+      }
+      if (dbCoupon.min_order_amount && validatedSubtotal < Number(dbCoupon.min_order_amount)) {
+        return res.status(400).json({
+          error: `Coupon "${dbCoupon.code}" requires a minimum order of ₹${Number(dbCoupon.min_order_amount).toLocaleString('en-IN')}.`,
+        });
+      }
+
+      if (dbCoupon.discount_type === 'free_shipping') {
         isFreeShipping = true;
-      } else if (cleanCouponCode === 'ALEEZ10') {
-        validatedDiscount = Math.round((validatedSubtotal * 10) / 100);
-      } else if (cleanCouponCode === 'ROYAL20') {
-        validatedDiscount = Math.round((validatedSubtotal * 20) / 100);
-      } else if (cleanCouponCode === 'WELCOME500') {
-        validatedDiscount = validatedSubtotal >= 2000 ? 500 : 0;
-      } else if (cleanCouponCode === 'FIRSTORDER') {
-        validatedDiscount = Math.round((validatedSubtotal * 15) / 100);
-      } else if (cleanCouponCode.startsWith('CREDIT') || cleanCouponCode.includes('STORE') || cleanCouponCode.includes('RETURN')) {
-        validatedDiscount = Math.min(claimedDiscount, validatedSubtotal);
-      } else if (claimedDiscount > 0 && claimedDiscount <= validatedSubtotal) {
-        validatedDiscount = Math.min(claimedDiscount, validatedSubtotal);
+      } else if (dbCoupon.discount_type === 'percentage') {
+        const pct = Math.min(100, Math.max(0, Number(dbCoupon.discount_value || 0)));
+        validatedDiscount = Math.round((validatedSubtotal * pct) / 100);
+      } else if (dbCoupon.discount_type === 'fixed') {
+        const fixedVal = Math.max(0, Number(dbCoupon.discount_value || 0));
+        validatedDiscount = Math.min(validatedSubtotal, fixedVal);
       }
     }
 
-    // Shipping fee calculation (supports Free Shipping, Flat rate, and live Shiprocket rate)
-    const claimedShipping = Number(req.body.shippingCharge) || 0;
-    const shippingCharge = isFreeShipping ? 0 : (claimedShipping > 0 && claimedShipping <= 350 ? claimedShipping : 0);
+    // Strict Server-Side Shipping Calculation (Free / Flat / Live Shiprocket)
+    const shippingCharge = await computeServerShippingCharge({
+      storeGeneralSettings,
+      deliveryPincode: cleanShipping.pincode,
+      isFreeShipping,
+    });
     const finalTotal = Math.max(0, validatedSubtotal - validatedDiscount) + shippingCharge;
     const orderNumber = `ALZ-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
 
-    const reqOrigin = normalizeOrigin(redirectBaseUrl || req.headers.origin || 'https://www.aleezperfumes.in');
-    const safeBaseUrl =
-      staticAllowedOrigins.includes(reqOrigin) || /^https:\/\/aleez-perfumes[a-z0-9-]*\.vercel\.app$/.test(reqOrigin)
-        ? reqOrigin
-        : 'https://www.aleezperfumes.in';
+    const candidateOrigin = redirectBaseUrl || req.headers.origin || '';
+    const safeBaseUrl = isAllowedUrlOrigin(candidateOrigin)
+      ? normalizeOrigin(new URL(candidateOrigin).origin)
+      : 'https://www.aleezperfumes.in';
     const callbackUrl = `${safeBaseUrl}/phonepe-callback?merchantOrderId=${encodeURIComponent(orderNumber)}`;
 
     const phonepeInit = await initiatePhonePePayment({
@@ -459,41 +759,81 @@ app.post('/api/phonepe/create-order', orderLimiter, async (req, res) => {
     };
 
     if (supabase) {
-      const { data: dbOrder, error: orderErr } = await supabase
+      const insertOrderRow = {
+        order_number: orderRecord.order_number,
+        user_id: orderRecord.user_id,
+        customer_name: orderRecord.customer_name,
+        customer_email: orderRecord.customer_email,
+        customer_phone: orderRecord.customer_phone,
+        shipping_address: orderRecord.shipping_address,
+        shipping_city: orderRecord.shipping_city,
+        shipping_state: orderRecord.shipping_state,
+        shipping_pincode: orderRecord.shipping_pincode,
+        subtotal: orderRecord.subtotal,
+        shipping_charge: orderRecord.shipping_charge,
+        discount_amount: orderRecord.discount_amount,
+        coupon_code: orderRecord.coupon_code,
+        total_amount: orderRecord.total_amount,
+        payment_method: orderRecord.payment_method,
+        payment_status: orderRecord.payment_status,
+        order_status: orderRecord.order_status,
+        razorpay_order_id: orderRecord.razorpay_order_id,
+      };
+
+      let { data: dbOrder, error: orderErr } = await supabase
         .from('orders')
-        .insert([{
-          order_number: orderRecord.order_number,
-          user_id: orderRecord.user_id,
-          customer_name: orderRecord.customer_name,
-          customer_email: orderRecord.customer_email,
-          customer_phone: orderRecord.customer_phone,
-          shipping_address: orderRecord.shipping_address,
-          shipping_city: orderRecord.shipping_city,
-          shipping_state: orderRecord.shipping_state,
-          shipping_pincode: orderRecord.shipping_pincode,
-          subtotal: orderRecord.subtotal,
-          shipping_charge: orderRecord.shipping_charge,
-          total_amount: orderRecord.total_amount,
-          payment_method: orderRecord.payment_method,
-          payment_status: orderRecord.payment_status,
-          order_status: orderRecord.order_status,
-          razorpay_order_id: orderRecord.razorpay_order_id,
-        }])
+        .insert([insertOrderRow])
         .select()
         .single();
+
+      // Fallback if orders table has not run discount_amount/coupon_code migration yet
+      if (orderErr && /discount_amount|coupon_code/i.test(orderErr.message || '')) {
+        const legacyInsert = { ...insertOrderRow };
+        delete legacyInsert.discount_amount;
+        delete legacyInsert.coupon_code;
+        const retry = await supabase.from('orders').insert([legacyInsert]).select().single();
+        dbOrder = retry.data;
+        orderErr = retry.error;
+      }
+
+      if (orderErr) {
+        console.error('[Orders] Failed to insert pending order:', orderErr.message);
+      }
 
       if (!orderErr && dbOrder) {
         orderRecord.id = dbOrder.id;
         const dbItems = validatedItems.map((it) => ({
           order_id: dbOrder.id,
-          product_id: it.product_id,
+          product_id: isValidUUID(it.product_id) ? it.product_id : null,
           product_name: it.product_name,
           product_image: it.product_image,
           unit_price: it.unit_price,
           quantity: it.quantity,
           total_price: it.total_price,
+          selected_size: it.selected_size || null,
+          custom_product_ref: isValidUUID(it.product_id) ? null : it.product_id,
         }));
-        await supabase.from('order_items').insert(dbItems);
+        let { error: itemsErr } = await supabase.from('order_items').insert(dbItems);
+        if (itemsErr && /selected_size|custom_product_ref/i.test(itemsErr.message || '')) {
+          const legacyItems = validatedItems
+            .filter((it) => isValidUUID(it.product_id))
+            .map((it) => ({
+              order_id: dbOrder.id,
+              product_id: it.product_id,
+              product_name: it.product_name,
+              product_image: it.product_image,
+              unit_price: it.unit_price,
+              quantity: it.quantity,
+              total_price: it.total_price,
+            }));
+          if (legacyItems.length > 0) {
+            const retryItems = await supabase.from('order_items').insert(legacyItems);
+            itemsErr = retryItems.error;
+          }
+        }
+        if (itemsErr) {
+          console.warn('[Orders] Could not persist order_items:', itemsErr.message);
+        }
       }
     }
 
@@ -581,108 +921,19 @@ app.post('/api/phonepe/verify-payment', orderLimiter, async (req, res) => {
     const paymentId = phonepeStatus.transactionId || phonepeStatus.orderId || `PP_${Date.now()}`;
     const paymentRef = `COMPLETED | ${phonepeStatus.paymentMode || 'PHONEPE'}`;
 
-    const cachedOrder = serverOrders.get(merchantOrderId);
-    let updatedOrderRecord = null;
+    const finalResult = await finalizePaidOrder({
+      orderNumber: merchantOrderId,
+      paymentId,
+      paymentRef,
+      paidAmountPaisa: phonepeStatus.amount,
+    });
 
-    if (supabase) {
-      const { data: updatedOrder, error: updateErr } = await supabase
-        .from('orders')
-        .update({
-          payment_method: 'phonepe',
-          payment_status: 'paid',
-          order_status: 'confirmed',
-          razorpay_payment_id: paymentId,
-          razorpay_signature: paymentRef,
-        })
-        .eq('order_number', merchantOrderId)
-        .select('*, order_items(*)')
-        .maybeSingle();
-
-      if (!updateErr && updatedOrder) {
-        updatedOrderRecord = {
-          ...updatedOrder,
-          items: updatedOrder.order_items || [],
-          phonepe_transaction_id: paymentId,
-          phonepe_order_id: updatedOrder.razorpay_order_id,
-        };
-
-        if (Array.isArray(updatedOrder.order_items)) {
-          for (const item of updatedOrder.order_items) {
-            await supabase.rpc('decrement_product_stock', {
-              p_id: item.product_id,
-              p_qty: item.quantity,
-            }).catch(async () => {
-              const { data: p } = await supabase.from('products').select('stock_quantity').eq('id', item.product_id).single();
-              if (p) {
-                const newStock = Math.max(0, p.stock_quantity - item.quantity);
-                await supabase.from('products').update({ stock_quantity: newStock }).eq('id', item.product_id);
-              }
-            });
-          }
-        }
-      }
-    } else if (cachedOrder) {
-      cachedOrder.payment_status = 'paid';
-      cachedOrder.order_status = 'confirmed';
-      cachedOrder.payment_method = 'phonepe';
-      cachedOrder.razorpay_payment_id = paymentId;
-      cachedOrder.phonepe_transaction_id = paymentId;
-      cachedOrder.razorpay_signature = paymentRef;
-
-      for (const item of cachedOrder.items) {
-        const p = fallbackProducts.find((fp) => fp.id === item.product_id);
-        if (p) {
-          p.stock_quantity = Math.max(0, p.stock_quantity - item.quantity);
-        }
-      }
-      serverOrders.set(merchantOrderId, cachedOrder);
-    }
-
-    const resolvedOrder = updatedOrderRecord || cachedOrder;
-    if (resolvedOrder) {
-      const emailItems = resolvedOrder.order_items || resolvedOrder.items || [];
-      const customerInfo = {
-        name: resolvedOrder.customer_name || 'Customer',
-        email: resolvedOrder.customer_email,
-        phone: resolvedOrder.customer_phone || '',
-      };
-      const shippingInfo = {
-        address: resolvedOrder.shipping_address || '',
-        city: resolvedOrder.shipping_city || '',
-        state: resolvedOrder.shipping_state || '',
-        pincode: resolvedOrder.shipping_pincode || '',
-      };
-
-      const notificationTasks = [];
-
-      if (customerInfo.email) {
-        notificationTasks.push(
-          sendOrderConfirmationEmail({
-            order: resolvedOrder,
-            items: emailItems,
-            customer: customerInfo,
-            shippingAddress: shippingInfo,
-          }).catch((err) => console.warn('[EmailService] Order confirmation email error:', err))
-        );
-      }
-
-      if (resolvedOrder.customer_phone) {
-        notificationTasks.push(
-          sendWhatsAppNotification('ORDER_PLACED', resolvedOrder).catch((err) =>
-            console.warn('[WhatsAppService] Automated order confirmation notice:', err.message)
-          )
-        );
-      }
-
-      notificationTasks.push(
-        sendAdminOrderNotificationEmail({
-          order: resolvedOrder,
-          items: emailItems,
-          customer: customerInfo,
-        }).catch((err) => console.warn('[EmailService] Admin order notification error:', err))
-      );
-
-      await Promise.allSettled(notificationTasks);
+    if (finalResult.amountMismatch) {
+      return res.status(400).json({
+        success: false,
+        verified: false,
+        message: 'Paid amount does not match expected order total.',
+      });
     }
 
     return res.json({
@@ -691,8 +942,10 @@ app.post('/api/phonepe/verify-payment', orderLimiter, async (req, res) => {
       order_number: merchantOrderId,
       orderNumber: merchantOrderId,
       paymentId,
-      order: resolvedOrder || null,
-      message: 'PhonePe payment verified and order confirmed successfully.',
+      order: finalResult.order || null,
+      message: finalResult.alreadyPaid
+        ? 'Order is already verified and processed.'
+        : 'PhonePe payment verified and order confirmed successfully.',
     });
   } catch (error) {
     console.error('Error verifying PhonePe payment:', error);
@@ -708,7 +961,11 @@ app.post('/api/phonepe/webhook', async (req, res) => {
     const responseBase64 = req.body?.response;
 
     const cfg = getPhonePeConfig();
-    if ((cfg.webhookUsername && cfg.webhookPassword) || (xVerify && responseBase64)) {
+    const hasWebhookCreds = Boolean(cfg.webhookUsername && cfg.webhookPassword);
+    const hasV1Checksum = Boolean(cfg.saltKey && xVerify && responseBase64);
+
+    let verifiedBySignature = false;
+    if (hasWebhookCreds || hasV1Checksum) {
       const valid = verifyPhonePeWebhookAuth({
         authorizationHeader: authHeader,
         xVerifyHeader: xVerify,
@@ -718,6 +975,7 @@ app.post('/api/phonepe/webhook', async (req, res) => {
         console.warn('[Webhook] Invalid PhonePe webhook signature denied.');
         return res.status(401).json({ error: 'Invalid webhook authorization.' });
       }
+      verifiedBySignature = true;
     }
 
     let parsedPayload = req.body?.payload || req.body;
@@ -727,40 +985,52 @@ app.post('/api/phonepe/webhook', async (req, res) => {
       } catch {}
     }
 
-    const merchantOrderId =
+    const merchantOrderId = sanitizeText(
       parsedPayload?.merchantOrderId ||
-      parsedPayload?.data?.merchantTransactionId ||
-      parsedPayload?.orderId;
-    const state =
+        parsedPayload?.data?.merchantTransactionId ||
+        parsedPayload?.orderId ||
+        '',
+      60
+    );
+
+    if (!merchantOrderId) {
+      return res.status(400).json({ error: 'Missing merchantOrderId in webhook.' });
+    }
+
+    // Never trust an unauthenticated webhook body; verify directly with PhonePe S2S API
+    let state =
       parsedPayload?.state ||
       (parsedPayload?.code === 'PAYMENT_SUCCESS' ? 'COMPLETED' : undefined);
-    const txnId =
+    let txnId =
       parsedPayload?.paymentDetails?.[0]?.transactionId ||
       parsedPayload?.data?.transactionId ||
       parsedPayload?.orderId ||
       merchantOrderId;
+    let paidAmountPaisa = parsedPayload?.amount ?? parsedPayload?.data?.amount;
 
-    if (merchantOrderId && state === 'COMPLETED' && supabase) {
-      const { data: matchedOrder } = await supabase
-        .from('orders')
-        .select('*')
-        .eq('order_number', merchantOrderId)
-        .maybeSingle();
+    if (!verifiedBySignature) {
+      if (cfg.isMock) {
+        return res.status(401).json({ error: 'Webhook authorization not configured.' });
+      }
+      const liveCheck = await verifyPhonePeOrderStatus(merchantOrderId);
+      state = liveCheck.state;
+      txnId = liveCheck.transactionId || txnId;
+      paidAmountPaisa = liveCheck.amount ?? paidAmountPaisa;
+    }
 
-      if (matchedOrder && matchedOrder.payment_status !== 'paid') {
-        await supabase
-          .from('orders')
-          .update({
-            payment_method: 'phonepe',
-            payment_status: 'paid',
-            order_status: 'confirmed',
-            razorpay_payment_id: txnId,
-            razorpay_signature: 'COMPLETED | WEBHOOK',
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', matchedOrder.id);
-
-        console.log(`[Webhook] Order ${matchedOrder.order_number} marked paid via PhonePe webhook.`);
+    if (state === 'COMPLETED') {
+      const resConfirm = await finalizePaidOrder({
+        orderNumber: merchantOrderId,
+        paymentId: txnId,
+        paymentRef: 'COMPLETED | WEBHOOK',
+        paidAmountPaisa,
+      });
+      if (resConfirm.amountMismatch) {
+        console.warn(`[Webhook] Amount mismatch for ${merchantOrderId}`);
+        return res.status(400).json({ error: 'Order amount mismatch.' });
+      }
+      if (resConfirm.transitioned) {
+        console.log(`[Webhook] Order ${merchantOrderId} confirmed via PhonePe webhook.`);
       }
     }
 
@@ -771,15 +1041,25 @@ app.post('/api/phonepe/webhook', async (req, res) => {
   }
 });
 
-// --- 3B. SEND LUXURY WELCOME EMAIL VIA RESEND ---
+// --- 3B. SEND LUXURY WELCOME EMAIL VIA RESEND (Authenticated User Only) ---
 app.post('/api/emails/welcome', emailLimiter, async (req, res) => {
   try {
-    const { email, name } = req.body;
-    if (!email) {
-      return res.status(400).json({ success: false, error: 'Email address is required.' });
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    if (!supabase) {
+      return res.status(503).json({ success: false, error: 'Auth service unavailable.' });
     }
 
-    const result = await sendWelcomeEmail({ email, name });
+    const token = authHeader.split(' ')[1];
+    const { data: { user }, error: authErr } = await supabase.auth.getUser(token);
+    if (authErr || !user?.email) {
+      return res.status(401).json({ success: false, error: 'Invalid session token.' });
+    }
+
+    const safeName = sanitizeText(req.body?.name || user.user_metadata?.full_name || '', 80);
+    const result = await sendWelcomeEmail({ email: user.email, name: safeName });
     return res.json(result);
   } catch (err) {
     console.error('Welcome email endpoint error:', err);
@@ -800,17 +1080,25 @@ app.post('/api/auth/register-fallback', authLimiter, async (req, res) => {
     }
 
     const cleanEmail = sanitizeEmail(email);
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(cleanEmail)) {
+      return res.status(400).json({ success: false, error: 'Please provide a valid email address.' });
+    }
+    if (typeof password !== 'string' || password.length < 8) {
+      return res.status(400).json({ success: false, error: 'Password must be at least 8 characters long.' });
+    }
+
     const cleanName = sanitizeText(fullName, 100);
     const cleanPhone = sanitizePhone(phone);
 
     // Check if user already exists
-    const { data: existingUser } = await supabase.from('profiles').select('id').eq('email', cleanEmail).single();
+    const { data: existingUser } = await supabase.from('profiles').select('id').eq('email', cleanEmail).maybeSingle();
     if (existingUser) {
       return res.status(400).json({ success: false, error: 'An account with this email address already exists. Please sign in.' });
     }
 
-    // Create user pre-confirmed using service role key
-    const { data, error } = await supabase.auth.admin.createUser({
+    // Create user pre-confirmed using service role key (role always enforced as 'customer' by DB trigger)
+    const { error } = await supabase.auth.admin.createUser({
       email: cleanEmail,
       password,
       email_confirm: true,
@@ -826,11 +1114,11 @@ app.post('/api/auth/register-fallback', authLimiter, async (req, res) => {
     }
 
     // Await welcome email so Vercel serverless functions complete delivery before responding
-    await sendWelcomeEmail({ email: cleanEmail, name: fullName }).catch((e) =>
+    await sendWelcomeEmail({ email: cleanEmail, name: cleanName }).catch((e) =>
       console.warn('[EmailService] Welcome email warning:', e)
     );
 
-    return res.json({ success: true, user: data.user, autoConfirmed: true });
+    return res.json({ success: true, autoConfirmed: true });
   } catch (err) {
     console.error('Register fallback error:', err);
     return res.status(500).json({ success: false, error: err.message });
@@ -846,13 +1134,15 @@ app.post('/api/auth/recover-fallback', authLimiter, async (req, res) => {
     }
 
     if (supabase) {
-      const cleanEmail = email.trim().toLowerCase();
-      const redirectUrl = redirectTo || 'https://aleezperfumes.in/reset-password';
+      const cleanEmail = sanitizeEmail(email);
+      const safeRedirect = isAllowedUrlOrigin(redirectTo)
+        ? redirectTo
+        : 'https://www.aleezperfumes.in/reset-password';
 
       const { data, error } = await supabase.auth.admin.generateLink({
         type: 'recovery',
         email: cleanEmail,
-        options: { redirectTo: redirectUrl },
+        options: { redirectTo: safeRedirect },
       });
 
       if (!error && data?.properties?.action_link) {
@@ -933,6 +1223,75 @@ app.post('/api/newsletter/subscribe', authLimiter, async (req, res) => {
   }
 });
 
+// --- 3F. VIP CIRCLE UNSUBSCRIBE ---
+app.post('/api/newsletter/unsubscribe', authLimiter, async (req, res) => {
+  try {
+    const { email, reason } = req.body || {};
+    if (!email || typeof email !== 'string') {
+      return res.status(400).json({ success: false, error: 'A valid email address is required.' });
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(cleanEmail)) {
+      return res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
+    }
+
+    if (supabase) {
+      const { data: existingSettings } = await supabase
+        .from('store_settings')
+        .select('value')
+        .eq('key', 'subscribers')
+        .maybeSingle();
+
+      const currentSubscribers = Array.isArray(existingSettings?.value) ? existingSettings.value : [];
+      let matched = false;
+      const updatedSubscribers = currentSubscribers.map((entry) => {
+        const entryEmail = typeof entry === 'string' ? entry.toLowerCase() : entry?.email?.toLowerCase();
+        if (entryEmail === cleanEmail) {
+          matched = true;
+          return {
+            ...(typeof entry === 'object' && entry !== null ? entry : { email: cleanEmail }),
+            email: cleanEmail,
+            status: 'unsubscribed',
+            unsubscribed_at: new Date().toISOString(),
+            unsubscribe_reason: sanitizeText(reason || '', 120),
+          };
+        }
+        return entry;
+      });
+
+      if (!matched) {
+        updatedSubscribers.push({
+          email: cleanEmail,
+          status: 'unsubscribed',
+          unsubscribed_at: new Date().toISOString(),
+          unsubscribe_reason: sanitizeText(reason || '', 120),
+        });
+      }
+
+      await supabase
+        .from('store_settings')
+        .upsert(
+          {
+            key: 'subscribers',
+            value: updatedSubscribers,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'key' }
+        );
+    }
+
+    return res.json({
+      success: true,
+      message: 'You have been unsubscribed from Aleez Perfumes release announcements.',
+    });
+  } catch (err) {
+    console.error('Newsletter unsubscribe error:', err);
+    return res.status(500).json({ success: false, error: 'Unsubscribe request could not be processed.' });
+  }
+});
+
 // --- 4. IMAGE UPLOAD TO SUPABASE STORAGE ---
 app.post('/api/upload', adminLimiter, requireAdmin, async (req, res) => {
   try {
@@ -1003,10 +1362,6 @@ app.post('/api/admin/products', adminLimiter, requireAdmin, async (req, res) => 
     if (!supabase) {
       return res.status(503).json({ error: 'Supabase server client not configured.' });
     }
-
-    const isValidUUID = (id) =>
-      typeof id === 'string' &&
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
     const productId = product.id && isValidUUID(product.id) ? product.id : crypto.randomUUID();
     const categoryId = product.category_id && isValidUUID(product.category_id) ? product.category_id : null;
@@ -1206,10 +1561,6 @@ app.post('/api/admin/categories', adminLimiter, requireAdmin, async (req, res) =
     }
 
     if (!supabase) return res.status(503).json({ error: 'Supabase offline' });
-
-    const isValidUUID = (id) =>
-      typeof id === 'string' &&
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
     const catId = category.id && isValidUUID(category.id) ? category.id : crypto.randomUUID();
     const slug =
@@ -1930,7 +2281,7 @@ app.post('/api/shipping/shiprocket/create-order', adminLimiter, requireAdmin, as
 
     // Persist AWB & shipment info if database is active
     if (supabase && shipmentResult.awb_code) {
-      await supabase
+      const { error: shipUpdateErr } = await supabase
         .from('orders')
         .update({
           order_status: 'shipped',
@@ -1940,8 +2291,10 @@ app.post('/api/shipping/shiprocket/create-order', adminLimiter, requireAdmin, as
           shiprocket_order_id: shipmentResult.order_id,
           shiprocket_shipment_id: shipmentResult.shipment_id,
         })
-        .eq('order_number', order.order_number)
-        .catch((e) => console.warn('Supabase AWB update notice:', e.message));
+        .eq('order_number', order.order_number);
+      if (shipUpdateErr) {
+        console.warn('Supabase AWB update notice:', shipUpdateErr.message);
+      }
     }
 
     return res.json({
@@ -1987,24 +2340,45 @@ app.get('/api/shipping/shiprocket/track/:awbCode', async (req, res) => {
 // --- 8. AUTOMATED WHATSAPP NOTIFICATION & ABANDONED CART APIS ---
 const abandonedCartsMap = new Map();
 
-// Record Abandoned Cart Lead
+// Record Abandoned Cart Lead (persisted to Supabase store_settings for serverless reliability)
 app.post('/api/whatsapp/record-abandoned-cart', async (req, res) => {
   try {
     const { name, phone, email, items, total } = req.body;
-    if (!phone) return res.status(400).json({ error: 'Phone number required' });
+    const cleanPhone = sanitizePhone(phone || '');
+    if (!cleanPhone || cleanPhone.replace(/\D/g, '').length < 10) {
+      return res.status(400).json({ error: 'Valid phone number required' });
+    }
 
-    const cleanPhone = sanitizePhone(phone);
     const lead = {
       id: `cart_${Date.now()}`,
       name: sanitizeText(name || 'Valued Client', 60),
       phone: cleanPhone,
       email: sanitizeEmail(email || ''),
-      items: Array.isArray(items) ? items : [],
+      items: Array.isArray(items) ? items.slice(0, 20) : [],
       total: Number(total) || 0,
       updated_at: new Date().toISOString(),
     };
 
     abandonedCartsMap.set(cleanPhone, lead);
+
+    if (supabase) {
+      try {
+        const { data: existing } = await supabase
+          .from('store_settings')
+          .select('value')
+          .eq('key', 'abandoned_carts')
+          .maybeSingle();
+        const list = Array.isArray(existing?.value) ? existing.value : [];
+        const filtered = list.filter((l) => l && l.phone !== cleanPhone);
+        const updatedList = [lead, ...filtered].slice(0, 100);
+        await supabase
+          .from('store_settings')
+          .upsert({ key: 'abandoned_carts', value: updatedList, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+      } catch (dbErr) {
+        console.warn('[AbandonedCart] DB persist warning:', dbErr.message);
+      }
+    }
+
     return res.json({ success: true, lead });
   } catch (err) {
     return res.status(500).json({ error: err.message });
@@ -2014,6 +2388,16 @@ app.post('/api/whatsapp/record-abandoned-cart', async (req, res) => {
 // List Abandoned Carts (Admin only)
 app.get('/api/whatsapp/abandoned-carts', adminLimiter, requireAdmin, async (req, res) => {
   try {
+    if (supabase) {
+      const { data, error } = await supabase
+        .from('store_settings')
+        .select('value')
+        .eq('key', 'abandoned_carts')
+        .maybeSingle();
+      if (!error && Array.isArray(data?.value)) {
+        return res.json({ success: true, leads: data.value });
+      }
+    }
     const leads = Array.from(abandonedCartsMap.values()).reverse();
     return res.json({ success: true, leads });
   } catch (err) {

@@ -139,6 +139,9 @@ export const initiatePhonePePayment = async ({
   const cfg = getPhonePeConfig();
 
   if (cfg.isMock) {
+    if (process.env.NODE_ENV === 'production' && process.env.ALLOW_MOCK_PAYMENTS !== 'true') {
+      throw new Error('PhonePe payment gateway credentials are not configured in production.');
+    }
     const separator = redirectUrl.includes('?') ? '&' : '?';
     return {
       success: true,
@@ -244,6 +247,9 @@ export const verifyPhonePeOrderStatus = async (merchantOrderId) => {
   const cfg = getPhonePeConfig();
 
   if (cfg.isMock) {
+    if (process.env.NODE_ENV === 'production' && process.env.ALLOW_MOCK_PAYMENTS !== 'true') {
+      throw new Error('PhonePe payment gateway credentials are not configured in production.');
+    }
     return {
       success: true,
       isMock: true,
