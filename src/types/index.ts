@@ -98,6 +98,9 @@ export interface Coupon {
   description: string;
   is_active?: boolean;
   usage_count?: number;
+  max_uses?: number | null; // null/undefined/0 = unlimited total uses across all customers
+  max_uses_per_user?: number | null; // null/undefined/0 = unlimited uses per logged-in account
+  used_by?: Record<string, number>; // Server-side map of user_id -> redemption count
   created_at?: string;
   visibility?: 'public' | 'private'; // 'public' for checkout offers, 'private' for individual store credit / VIP codes
   expires_at?: string; // ISO date string, e.g. 6 months validity

@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { Tag, Check, X, Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
+import { Link, useLocation } from 'react-router-dom';
+import { Tag, Check, X, Sparkles, ChevronDown, ChevronUp, Lock } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useSettings } from '../context/SettingsContext';
+import { useAuth } from '../context/AuthContext';
 import { getPublicCoupons, fetchPublicCoupons } from '../lib/couponService';
 import { Coupon } from '../types';
 
@@ -16,12 +18,17 @@ export const CouponInput: React.FC<CouponInputProps> = ({
 }) => {
   const { appliedCoupon, discountAmount, applyCoupon, removeCoupon, subtotal } = useCart();
   const { formatPrice } = useSettings();
+  const { user } = useAuth();
+  const location = useLocation();
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [needsLoginPrompt, setNeedsLoginPrompt] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [showOffers, setShowOffers] = useState(false);
   const [applying, setApplying] = useState(false);
   const [publicCoupons, setPublicCoupons] = useState<Coupon[]>(() => getPublicCoupons());
+
+  const loginRedirectUrl = `/login?redirect=${encodeURIComponent(location.pathname || '/cart')}`;
 
   useEffect(() => {
     if (showOffersList) {
@@ -34,6 +41,14 @@ export const CouponInput: React.FC<CouponInputProps> = ({
   const handleApply = async (couponToApply?: string) => {
     setError(null);
     setSuccessMsg(null);
+    setNeedsLoginPrompt(false);
+
+    if (!user) {
+      setNeedsLoginPrompt(true);
+      setError('Please sign in to your account to apply coupon codes.');
+      return;
+    }
+
     const targetCode = couponToApply || code;
 
     if (!targetCode.trim()) {
@@ -49,6 +64,7 @@ export const CouponInput: React.FC<CouponInputProps> = ({
         setCode('');
         setShowOffers(false);
       } else {
+        if (res.requiresAuth) setNeedsLoginPrompt(true);
         setError(res.message);
       }
     } finally {
@@ -107,6 +123,22 @@ export const CouponInput: React.FC<CouponInputProps> = ({
 
   return (
     <div className={`space-y-2.5 ${className}`}>
+      {/* Sign-in requirement banner for guests */}
+      {!user && (
+        <div className="p-2.5 bg-neutral-50 border border-neutral-200 rounded-sm flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center space-x-1.5 text-neutral-700 min-w-0">
+            <Lock className="w-3.5 h-3.5 text-black shrink-0" />
+            <span className="leading-snug">Sign in to apply coupon codes</span>
+          </div>
+          <Link
+            to={loginRedirectUrl}
+            className="px-2.5 py-1 bg-black hover:bg-neutral-800 text-white text-[10px] font-semibold uppercase tracking-wider rounded-sm shrink-0 transition-colors"
+          >
+            Sign In
+          </Link>
+        </div>
+      )}
+
       {/* Input Row */}
       <form
         onSubmit={(e) => {
@@ -120,31 +152,48 @@ export const CouponInput: React.FC<CouponInputProps> = ({
           <input
             type="text"
             value={code}
+            disabled={!user}
             onChange={(e) => {
               setCode(e.target.value.toUpperCase());
               if (error) setError(null);
             }}
-            placeholder="PROMO / COUPON CODE"
-            className="w-full pl-9 pr-3 py-2.5 bg-white border border-neutral-300 focus:border-black text-xs font-mono tracking-wider uppercase text-black placeholder:text-neutral-400 rounded-sm outline-none transition-colors"
+            placeholder={user ? 'PROMO / COUPON CODE' : 'SIGN IN TO USE COUPON'}
+            className="w-full pl-9 pr-3 py-2.5 bg-white disabled:bg-neutral-100 disabled:text-neutral-500 border border-neutral-300 focus:border-black text-xs font-mono tracking-wider uppercase text-black placeholder:text-neutral-400 rounded-sm outline-none transition-colors"
             aria-label="Coupon code"
           />
         </div>
-        <button
-          type="button"
-          disabled={applying}
-          onClick={() => handleApply()}
-          className="px-4 py-2.5 bg-black hover:bg-neutral-800 disabled:opacity-50 text-white text-xs font-semibold uppercase tracking-wider rounded-sm transition-colors shrink-0"
-        >
-          {applying ? '...' : 'Apply'}
-        </button>
+        {user ? (
+          <button
+            type="button"
+            disabled={applying}
+            onClick={() => handleApply()}
+            className="px-4 py-2.5 bg-black hover:bg-neutral-800 disabled:opacity-50 text-white text-xs font-semibold uppercase tracking-wider rounded-sm transition-colors shrink-0"
+          >
+            {applying ? '...' : 'Apply'}
+          </button>
+        ) : (
+          <Link
+            to={loginRedirectUrl}
+            className="px-4 py-2.5 bg-black hover:bg-neutral-800 text-white text-xs font-semibold uppercase tracking-wider rounded-sm transition-colors shrink-0 text-center"
+          >
+            Sign In
+          </Link>
+        )}
       </form>
 
       {/* Error / Success Feedback */}
       {error && (
-        <p className="text-xs text-red-600 font-light flex items-center space-x-1 animate-fade-in">
-          <span>&bull;</span>
-          <span>{error}</span>
-        </p>
+        <div className="text-xs text-red-600 font-light flex items-center justify-between gap-2 animate-fade-in">
+          <p className="flex items-center space-x-1">
+            <span>&bull;</span>
+            <span>{error}</span>
+          </p>
+          {needsLoginPrompt && (
+            <Link to={loginRedirectUrl} className="text-black font-semibold underline shrink-0">
+              Sign In
+            </Link>
+          )}
+        </div>
       )}
       {successMsg && (
         <p className="text-xs text-emerald-700 font-light flex items-center space-x-1 animate-fade-in">
@@ -189,18 +238,27 @@ export const CouponInput: React.FC<CouponInputProps> = ({
                       <p className="text-[11px] text-neutral-600 font-light truncate">
                         {coupon.description}
                       </p>
+                      {(coupon.max_uses_per_user || coupon.max_uses) && (
+                        <p className="text-[10px] text-neutral-500 font-mono">
+                          {coupon.max_uses_per_user ? `${coupon.max_uses_per_user}/user` : ''}
+                          {coupon.max_uses_per_user && coupon.max_uses ? ' • ' : ''}
+                          {coupon.max_uses ? `${Math.max(0, coupon.max_uses - (coupon.usage_count || 0))} left` : ''}
+                        </p>
+                      )}
                     </div>
                     <button
                       type="button"
                       onClick={() => handleApply(coupon.code)}
-                      disabled={!isEligible}
+                      disabled={user ? !isEligible : false}
                       className={`px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider rounded-sm transition-colors shrink-0 ${
-                        isEligible
+                        !user
+                          ? 'bg-neutral-900 text-white hover:bg-neutral-700'
+                          : isEligible
                           ? 'bg-black text-white hover:bg-neutral-800'
                           : 'bg-neutral-200 text-neutral-400 cursor-not-allowed'
                       }`}
                     >
-                      Apply
+                      {user ? 'Apply' : 'Sign In'}
                     </button>
                   </div>
                 );

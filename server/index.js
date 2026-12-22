@@ -130,13 +130,86 @@ const isAllowedUrlOrigin = (rawUrl) => {
 };
 
 const DEV_FALLBACK_COUPONS = [
-  { code: 'WELCOME10', discount_type: 'percentage', discount_value: 10, min_order_amount: 0, is_active: true },
-  { code: 'ALEEZ10', discount_type: 'percentage', discount_value: 10, min_order_amount: 0, is_active: true },
-  { code: 'ALEEZ15', discount_type: 'percentage', discount_value: 15, min_order_amount: 1999, is_active: true },
-  { code: 'LUXURY20', discount_type: 'percentage', discount_value: 20, min_order_amount: 2999, is_active: true },
-  { code: 'EXTRAIT200', discount_type: 'fixed', discount_value: 200, min_order_amount: 1499, is_active: true },
-  { code: 'FREESHIP', discount_type: 'free_shipping', discount_value: 0, min_order_amount: 0, is_active: true },
+  { code: 'WELCOME10', discount_type: 'percentage', discount_value: 10, min_order_amount: 0, max_uses: 100, max_uses_per_user: 1, usage_count: 0, is_active: true },
+  { code: 'ALEEZ10', discount_type: 'percentage', discount_value: 10, min_order_amount: 0, max_uses: 100, max_uses_per_user: 1, usage_count: 0, is_active: true },
+  { code: 'ALEEZ15', discount_type: 'percentage', discount_value: 15, min_order_amount: 1999, max_uses: 50, max_uses_per_user: 1, usage_count: 0, is_active: true },
+  { code: 'LUXURY20', discount_type: 'percentage', discount_value: 20, min_order_amount: 2999, max_uses: 50, max_uses_per_user: 1, usage_count: 0, is_active: true },
+  { code: 'EXTRAIT200', discount_type: 'fixed', discount_value: 200, min_order_amount: 1499, max_uses: 50, max_uses_per_user: 1, usage_count: 0, is_active: true },
+  { code: 'FREESHIP', discount_type: 'free_shipping', discount_value: 0, min_order_amount: 0, max_uses: 100, max_uses_per_user: 1, usage_count: 0, is_active: true },
 ];
+
+const getAuthenticatedUser = async (req) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ') || !supabase) {
+    return null;
+  }
+  const token = authHeader.split(' ')[1];
+  if (!token) return null;
+  try {
+    const { data: { user }, error } = await supabase.auth.getUser(token);
+    if (error || !user) return null;
+    return user;
+  } catch {
+    return null;
+  }
+};
+
+const evaluateCouponEligibility = ({ coupon, subtotal = 0, userId = null }) => {
+  if (!coupon) {
+    return { valid: false, error: 'Invalid coupon or store credit code. Please verify and try again.' };
+  }
+  if (coupon.is_active === false) {
+    return { valid: false, error: `Coupon "${coupon.code}" is currently inactive or already utilized.` };
+  }
+  if (coupon.expires_at && new Date(coupon.expires_at).getTime() < Date.now()) {
+    return { valid: false, error: `Coupon "${coupon.code}" has expired.` };
+  }
+  if (coupon.min_order_amount && subtotal < Number(coupon.min_order_amount)) {
+    return {
+      valid: false,
+      error: `Coupon "${coupon.code}" requires a minimum order value of ₹${Number(coupon.min_order_amount).toLocaleString('en-IN')}.`,
+    };
+  }
+  const maxUses = coupon.max_uses !== null && coupon.max_uses !== undefined ? Number(coupon.max_uses) : 0;
+  if (maxUses > 0 && Number(coupon.usage_count || 0) >= maxUses) {
+    return { valid: false, error: `Coupon "${coupon.code}" has reached its maximum redemption limit.` };
+  }
+  const maxPerUser =
+    coupon.max_uses_per_user !== null && coupon.max_uses_per_user !== undefined
+      ? Number(coupon.max_uses_per_user)
+      : 0;
+  if (maxPerUser > 0 && userId) {
+    const usedByUser = Number(coupon.used_by?.[userId] || 0);
+    if (usedByUser >= maxPerUser) {
+      return {
+        valid: false,
+        error:
+          maxPerUser === 1
+            ? `You have already used coupon "${coupon.code}" on this account.`
+            : `You have reached the ${maxPerUser}-use limit for coupon "${coupon.code}" on this account.`,
+      };
+    }
+  }
+  return { valid: true };
+};
+
+const sanitizePublicCoupon = (c) => ({
+  id: c.id,
+  code: c.code,
+  discount_type: c.discount_type,
+  discount_value: c.discount_value,
+  min_order_amount: c.min_order_amount,
+  description: c.description,
+  visibility: c.visibility,
+  expires_at: c.expires_at,
+  is_active: c.is_active,
+  usage_count: Number(c.usage_count) || 0,
+  max_uses: c.max_uses !== undefined && c.max_uses !== null && Number(c.max_uses) > 0 ? Number(c.max_uses) : null,
+  max_uses_per_user:
+    c.max_uses_per_user !== undefined && c.max_uses_per_user !== null && Number(c.max_uses_per_user) > 0
+      ? Number(c.max_uses_per_user)
+      : null,
+});
 
 const computeServerShippingCharge = async ({ storeGeneralSettings, deliveryPincode, isFreeShipping }) => {
   if (isFreeShipping) return 0;
@@ -204,7 +277,7 @@ const decrementOrderItemsStock = async (items) => {
   }
 };
 
-const markCouponUsedIfNeeded = async (couponCode) => {
+const markCouponUsedIfNeeded = async (couponCode, userId = null) => {
   if (!supabase || !couponCode) return;
   try {
     const { data } = await supabase
@@ -220,12 +293,20 @@ const markCouponUsedIfNeeded = async (couponCode) => {
       if (!c || !c.code || c.code.toUpperCase() !== targetCode) return c;
       changed = true;
       const nextUsage = (Number(c.usage_count) || 0) + 1;
-      // Single-use private store credits deactivate once redeemed
-      const shouldDeactivate = c.visibility === 'private' || targetCode.startsWith('CREDIT');
+      const nextUsedBy = { ...(c.used_by && typeof c.used_by === 'object' ? c.used_by : {}) };
+      if (userId) {
+        nextUsedBy[userId] = (Number(nextUsedBy[userId]) || 0) + 1;
+      }
+      const maxUses = c.max_uses !== null && c.max_uses !== undefined ? Number(c.max_uses) : 0;
+      const hitGlobalLimit = maxUses > 0 && nextUsage >= maxUses;
+      const isLegacySingleUsePrivate =
+        (c.visibility === 'private' || targetCode.startsWith('CREDIT')) &&
+        (c.max_uses === undefined || c.max_uses === null);
       return {
         ...c,
         usage_count: nextUsage,
-        is_active: shouldDeactivate ? false : c.is_active,
+        used_by: nextUsedBy,
+        is_active: hitGlobalLimit || isLegacySingleUsePrivate ? false : c.is_active,
       };
     });
 
@@ -364,7 +445,10 @@ const finalizePaidOrder = async ({ orderNumber, paymentId, paymentRef, paidAmoun
     };
 
     await decrementOrderItemsStock(resolvedItems);
-    await markCouponUsedIfNeeded(updatedOrder.coupon_code || cachedOrder?.coupon_code);
+    await markCouponUsedIfNeeded(
+      updatedOrder.coupon_code || cachedOrder?.coupon_code,
+      updatedOrder.user_id || cachedOrder?.user_id || null
+    );
     await dispatchOrderPaidNotifications(resolvedOrder);
 
     return { order: resolvedOrder, transitioned: true };
@@ -667,7 +751,10 @@ app.post('/api/phonepe/create-order', orderLimiter, async (req, res) => {
       });
     }
 
-    // Strict Server-Side Coupon & Discount Validation (Never trust client discountAmount)
+    // Strict Server-Side Coupon & Discount Validation (Requires Login + Checks Usage Limits)
+    const authUser = await getAuthenticatedUser(req);
+    const verifiedUserId = authUser?.id || (!supabase && isValidUUID(userId) ? userId : null);
+
     let validatedDiscount = 0;
     let isFreeShipping = false;
     const cleanCouponCode =
@@ -676,6 +763,13 @@ app.post('/api/phonepe/create-order', orderLimiter, async (req, res) => {
         : null;
 
     if (cleanCouponCode) {
+      if (supabase && !authUser) {
+        return res.status(401).json({
+          error: 'Please sign in to your account to apply a coupon code.',
+          requiresAuth: true,
+        });
+      }
+
       const activeCouponSource = Array.isArray(storeCouponsList)
         ? storeCouponsList
         : DEV_FALLBACK_COUPONS;
@@ -683,19 +777,13 @@ app.post('/api/phonepe/create-order', orderLimiter, async (req, res) => {
         (c) => c && c.code && c.code.toUpperCase() === cleanCouponCode
       );
 
-      if (!dbCoupon) {
-        return res.status(400).json({ error: `Invalid coupon code "${cleanCouponCode}".` });
-      }
-      if (dbCoupon.is_active === false) {
-        return res.status(400).json({ error: `Coupon "${dbCoupon.code}" is inactive or already redeemed.` });
-      }
-      if (dbCoupon.expires_at && new Date(dbCoupon.expires_at).getTime() < Date.now()) {
-        return res.status(400).json({ error: `Coupon "${dbCoupon.code}" has expired.` });
-      }
-      if (dbCoupon.min_order_amount && validatedSubtotal < Number(dbCoupon.min_order_amount)) {
-        return res.status(400).json({
-          error: `Coupon "${dbCoupon.code}" requires a minimum order of ₹${Number(dbCoupon.min_order_amount).toLocaleString('en-IN')}.`,
-        });
+      const eligibility = evaluateCouponEligibility({
+        coupon: dbCoupon,
+        subtotal: validatedSubtotal,
+        userId: verifiedUserId,
+      });
+      if (!eligibility.valid) {
+        return res.status(400).json({ error: eligibility.error });
       }
 
       if (dbCoupon.discount_type === 'free_shipping') {
@@ -736,7 +824,7 @@ app.post('/api/phonepe/create-order', orderLimiter, async (req, res) => {
 
     const orderRecord = {
       order_number: orderNumber,
-      user_id: typeof userId === 'string' && /^[0-9a-f-]{36}$/i.test(userId) ? userId : null,
+      user_id: verifiedUserId,
       customer_name: cleanCustomer.name,
       customer_email: cleanCustomer.email,
       customer_phone: cleanCustomer.phone,
@@ -1737,9 +1825,15 @@ app.get('/api/coupons', async (req, res) => {
         .eq('key', 'coupons')
         .maybeSingle();
       if (!error && Array.isArray(data?.value)) {
-        const publicCoupons = data.value.filter(
-          (c) => c && c.is_active !== false && c.visibility !== 'private'
-        );
+        const publicCoupons = data.value
+          .filter((c) => {
+            if (!c || c.is_active === false || c.visibility === 'private') return false;
+            if (c.expires_at && new Date(c.expires_at).getTime() < Date.now()) return false;
+            const maxUses = c.max_uses !== null && c.max_uses !== undefined ? Number(c.max_uses) : 0;
+            if (maxUses > 0 && Number(c.usage_count || 0) >= maxUses) return false;
+            return true;
+          })
+          .map(sanitizePublicCoupon);
         return res.json({ success: true, coupons: publicCoupons });
       }
     }
@@ -1756,6 +1850,16 @@ app.post('/api/coupons/validate', async (req, res) => {
     if (!rawCode) {
       return res.status(400).json({ valid: false, error: 'Please enter a coupon code.' });
     }
+
+    const authUser = await getAuthenticatedUser(req);
+    if (supabase && !authUser) {
+      return res.status(401).json({
+        valid: false,
+        requiresAuth: true,
+        error: 'Please sign in to your account to apply coupon codes.',
+      });
+    }
+
     if (supabase) {
       const { data, error } = await supabase
         .from('store_settings')
@@ -1764,33 +1868,17 @@ app.post('/api/coupons/validate', async (req, res) => {
         .maybeSingle();
       if (!error && Array.isArray(data?.value)) {
         const match = data.value.find((c) => c && c.code && c.code.toUpperCase() === rawCode);
-        if (!match) {
-          return res.json({ valid: false, error: 'Invalid coupon or store credit code. Please verify and try again.' });
-        }
-        if (match.is_active === false) {
-          return res.json({ valid: false, error: `Coupon "${match.code}" is currently deactivated or already utilized.` });
-        }
-        if (match.expires_at && new Date(match.expires_at).getTime() < Date.now()) {
-          return res.json({ valid: false, error: `Store credit code "${match.code}" has expired.` });
-        }
-        if (match.min_order_amount && subtotal < Number(match.min_order_amount)) {
-          return res.json({
-            valid: false,
-            error: `Coupon "${match.code}" requires a minimum order value of ₹${Number(match.min_order_amount).toLocaleString('en-IN')}.`,
-          });
+        const eligibility = evaluateCouponEligibility({
+          coupon: match,
+          subtotal,
+          userId: authUser?.id || null,
+        });
+        if (!eligibility.valid) {
+          return res.json({ valid: false, error: eligibility.error });
         }
         return res.json({
           valid: true,
-          coupon: {
-            id: match.id,
-            code: match.code,
-            discount_type: match.discount_type,
-            discount_value: match.discount_value,
-            min_order_amount: match.min_order_amount,
-            description: match.description,
-            visibility: match.visibility,
-            expires_at: match.expires_at,
-          },
+          coupon: sanitizePublicCoupon(match),
         });
       }
     }
@@ -1824,13 +1912,58 @@ app.post('/api/admin/coupons', adminLimiter, requireAdmin, async (req, res) => {
     if (!Array.isArray(coupons)) {
       return res.status(400).json({ error: 'Coupons array is required.' });
     }
+
+    let normalizedCoupons = coupons;
     if (supabase) {
+      // Preserve server-tracked used_by map unless admin explicitly reset usage_count to 0
+      const { data: existingRow } = await supabase
+        .from('store_settings')
+        .select('value')
+        .eq('key', 'coupons')
+        .maybeSingle();
+      const existingByCode = new Map();
+      if (Array.isArray(existingRow?.value)) {
+        for (const item of existingRow.value) {
+          if (item?.code) existingByCode.set(item.code.toUpperCase(), item);
+        }
+      }
+
+      normalizedCoupons = coupons.map((c) => {
+        if (!c || !c.code) return c;
+        const codeKey = String(c.code).trim().toUpperCase();
+        const prev = existingByCode.get(codeKey);
+        const maxUses =
+          c.max_uses !== null && c.max_uses !== undefined && Number(c.max_uses) > 0
+            ? Math.floor(Number(c.max_uses))
+            : null;
+        const maxPerUser =
+          c.max_uses_per_user !== null && c.max_uses_per_user !== undefined && Number(c.max_uses_per_user) > 0
+            ? Math.floor(Number(c.max_uses_per_user))
+            : null;
+        const explicitUsage = c.usage_count !== undefined && c.usage_count !== null ? Math.max(0, Math.floor(Number(c.usage_count))) : (Number(prev?.usage_count) || 0);
+        const preservedUsedBy =
+          c.used_by && typeof c.used_by === 'object'
+            ? c.used_by
+            : explicitUsage === 0
+            ? {}
+            : prev?.used_by || {};
+
+        return {
+          ...c,
+          code: codeKey,
+          max_uses: maxUses,
+          max_uses_per_user: maxPerUser,
+          usage_count: explicitUsage,
+          used_by: preservedUsedBy,
+        };
+      });
+
       const { error } = await supabase
         .from('store_settings')
-        .upsert({ key: 'coupons', value: coupons });
+        .upsert({ key: 'coupons', value: normalizedCoupons, updated_at: new Date().toISOString() }, { onConflict: 'key' });
       if (error) return res.status(500).json({ error: error.message });
     }
-    return res.json({ success: true, coupons });
+    return res.json({ success: true, coupons: normalizedCoupons });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }

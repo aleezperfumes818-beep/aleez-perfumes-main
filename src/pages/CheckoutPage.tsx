@@ -12,7 +12,7 @@ import {
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
-import { dbService } from '../lib/supabase';
+import { dbService, getAuthHeaders } from '../lib/supabase';
 import { whatsappService } from '../lib/whatsappService';
 import { Order, OrderItem } from '../types';
 import { sanitizeName, sanitizeEmail, sanitizePhone, sanitizeMultiline, sanitizeText, sanitizePincode } from '../lib/sanitize';
@@ -177,9 +177,10 @@ export const CheckoutPage: React.FC = () => {
       let phonepeData: any = null;
 
       try {
+        const authHeaders = await getAuthHeaders();
         const res = await fetch('/api/phonepe/create-order', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authHeaders,
           body: JSON.stringify({
             items: itemsPayload,
             customer: {
@@ -193,7 +194,7 @@ export const CheckoutPage: React.FC = () => {
               state: cleanState,
               pincode: cleanPincode,
             },
-            couponCode: appliedCoupon?.code || '',
+            couponCode: user ? appliedCoupon?.code || '' : '',
             redirectBaseUrl: window.location.origin,
             userId: user?.id || null,
           }),

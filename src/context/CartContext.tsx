@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { CartItem, Product, Coupon } from '../types';
 import { validateCouponAsync } from '../lib/couponService';
+import { useAuth } from './AuthContext';
 
 interface CartContextType {
   cart: CartItem[];
@@ -23,7 +24,7 @@ interface CartContextType {
   progressToFreeShipping: number;
   appliedCoupon: Coupon | null;
   discountAmount: number;
-  applyCoupon: (code: string) => Promise<{ success: boolean; message: string }>;
+  applyCoupon: (code: string) => Promise<{ success: boolean; message: string; requiresAuth?: boolean }>;
   removeCoupon: () => void;
 }
 
@@ -35,6 +36,7 @@ const FREE_SHIPPING_THRESHOLD = 0;
 const STANDARD_SHIPPING_FEE = 0;
 
 export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user, isLoading: authLoading } = useAuth();
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
       const saved = localStorage.getItem(CART_STORAGE_KEY);
@@ -255,10 +257,31 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ? Math.min(100, Math.round((subtotal / FREE_SHIPPING_THRESHOLD) * 100))
     : 100;
 
-  const applyCoupon = async (rawCode: string): Promise<{ success: boolean; message: string }> => {
+  // Clear any cached coupon if the visitor is signed out
+  useEffect(() => {
+    if (!authLoading && !user && appliedCoupon) {
+      setAppliedCoupon(null);
+    }
+  }, [authLoading, user, appliedCoupon]);
+
+  const applyCoupon = async (
+    rawCode: string
+  ): Promise<{ success: boolean; message: string; requiresAuth?: boolean }> => {
+    if (!user) {
+      return {
+        success: false,
+        requiresAuth: true,
+        message: 'Please sign in to your account to apply coupon codes.',
+      };
+    }
+
     const res = await validateCouponAsync(rawCode, subtotal);
     if (!res.valid || !res.coupon) {
-      return { success: false, message: res.error || 'Invalid coupon code.' };
+      return {
+        success: false,
+        requiresAuth: res.requiresAuth,
+        message: res.error || 'Invalid coupon code.',
+      };
     }
     setAppliedCoupon(res.coupon);
     return {

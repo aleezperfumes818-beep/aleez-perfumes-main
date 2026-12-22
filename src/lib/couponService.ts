@@ -11,7 +11,9 @@ export const DEFAULT_COUPONS: Coupon[] = [
     description: '10% off your entire order (Welcome offer)',
     is_active: true,
     visibility: 'public',
-    usage_count: 24,
+    usage_count: 0,
+    max_uses: 100,
+    max_uses_per_user: 1,
     created_at: new Date('2026-01-01').toISOString(),
   },
   {
@@ -23,7 +25,9 @@ export const DEFAULT_COUPONS: Coupon[] = [
     description: '10% off your fragrance order',
     is_active: true,
     visibility: 'public',
-    usage_count: 18,
+    usage_count: 0,
+    max_uses: 100,
+    max_uses_per_user: 1,
     created_at: new Date('2026-01-15').toISOString(),
   },
   {
@@ -35,7 +39,9 @@ export const DEFAULT_COUPONS: Coupon[] = [
     description: '15% off on orders above ₹1,999',
     is_active: true,
     visibility: 'public',
-    usage_count: 12,
+    usage_count: 0,
+    max_uses: 50,
+    max_uses_per_user: 1,
     created_at: new Date('2026-02-01').toISOString(),
   },
   {
@@ -47,7 +53,9 @@ export const DEFAULT_COUPONS: Coupon[] = [
     description: '20% off on orders above ₹2,999',
     is_active: true,
     visibility: 'public',
-    usage_count: 9,
+    usage_count: 0,
+    max_uses: 50,
+    max_uses_per_user: 1,
     created_at: new Date('2026-02-10').toISOString(),
   },
   {
@@ -59,7 +67,9 @@ export const DEFAULT_COUPONS: Coupon[] = [
     description: 'Flat ₹200 off on orders above ₹1,499',
     is_active: true,
     visibility: 'public',
-    usage_count: 31,
+    usage_count: 0,
+    max_uses: 50,
+    max_uses_per_user: 1,
     created_at: new Date('2026-02-15').toISOString(),
   },
   {
@@ -71,17 +81,28 @@ export const DEFAULT_COUPONS: Coupon[] = [
     description: '100% Free Express Shipping on any order',
     is_active: true,
     visibility: 'public',
-    usage_count: 45,
+    usage_count: 0,
+    max_uses: 100,
+    max_uses_per_user: 1,
     created_at: new Date('2026-03-01').toISOString(),
   },
 ];
 
 const COUPONS_STORAGE_KEY = 'aleez_admin_coupons';
 
+const normalizeLimit = (val?: number | null): number | null => {
+  if (val === null || val === undefined) return null;
+  const num = Number(val);
+  return Number.isFinite(num) && num > 0 ? Math.floor(num) : null;
+};
+
 const normalizeCoupons = (list: Coupon[]): Coupon[] =>
   list.map((c) => ({
     ...c,
     visibility: c.visibility || (c.code.startsWith('CREDIT') ? 'private' : 'public'),
+    usage_count: Math.max(0, Math.floor(Number(c.usage_count) || 0)),
+    max_uses: normalizeLimit(c.max_uses),
+    max_uses_per_user: normalizeLimit(c.max_uses_per_user),
   }));
 
 export const persistCouponsToServer = async (coupons: Coupon[]): Promise<void> => {
@@ -111,19 +132,21 @@ export const fetchAdminCoupons = async (): Promise<Coupon[]> => {
     const res = await fetch('/api/admin/coupons', { headers: authHeaders });
     if (res.ok) {
       const json = await res.json();
-      if (Array.isArray(json.coupons) && json.coupons.length > 0) {
+      if (Array.isArray(json.coupons)) {
         const normalized = normalizeCoupons(json.coupons);
         localStorage.setItem(COUPONS_STORAGE_KEY, JSON.stringify(normalized));
         return normalized;
+      }
+      if (json.coupons === null) {
+        const current = getCoupons();
+        persistCouponsToServer(current).catch(() => {});
+        return current;
       }
     }
   } catch (e) {
     // Fallback to local
   }
-  const current = getCoupons();
-  // Seed Supabase with defaults if server had none yet
-  persistCouponsToServer(current).catch(() => {});
-  return current;
+  return getCoupons();
 };
 
 export const fetchPublicCoupons = async (): Promise<Coupon[]> => {
@@ -187,22 +210,44 @@ export const saveCoupon = (coupon: Omit<Coupon, 'id'> & { id?: string }): Coupon
   let updated: Coupon[];
   if (existingIndex >= 0) {
     const target = current[existingIndex];
+    const nextUsage =
+      coupon.usage_count !== undefined && coupon.usage_count !== null
+        ? Math.max(0, Math.floor(Number(coupon.usage_count)))
+        : target.usage_count || 0;
+    const nextUsedBy =
+      coupon.used_by !== undefined
+        ? coupon.used_by
+        : nextUsage === 0
+        ? {}
+        : target.used_by;
+
     current[existingIndex] = {
       ...target,
       ...coupon,
       code: normalizedCode,
       visibility: coupon.visibility || target.visibility || 'public',
       is_active: coupon.is_active !== undefined ? coupon.is_active : target.is_active ?? true,
+      max_uses: coupon.max_uses !== undefined ? normalizeLimit(coupon.max_uses) : normalizeLimit(target.max_uses),
+      max_uses_per_user:
+        coupon.max_uses_per_user !== undefined
+          ? normalizeLimit(coupon.max_uses_per_user)
+          : normalizeLimit(target.max_uses_per_user),
+      usage_count: nextUsage,
+      used_by: nextUsedBy,
     };
     updated = [...current];
   } else {
+    const isPrivate = (coupon.visibility || (normalizedCode.startsWith('CREDIT') ? 'private' : 'public')) === 'private';
     const newCoupon: Coupon = {
       ...coupon,
       id: coupon.id || `coup-${Date.now()}`,
       code: normalizedCode,
-      visibility: coupon.visibility || (normalizedCode.startsWith('CREDIT') ? 'private' : 'public'),
+      visibility: isPrivate ? 'private' : 'public',
       is_active: coupon.is_active !== undefined ? coupon.is_active : true,
+      max_uses: coupon.max_uses !== undefined ? normalizeLimit(coupon.max_uses) : isPrivate ? 1 : 50,
+      max_uses_per_user: coupon.max_uses_per_user !== undefined ? normalizeLimit(coupon.max_uses_per_user) : 1,
       usage_count: 0,
+      used_by: {},
       created_at: new Date().toISOString(),
     };
     updated = [newCoupon, ...current];
@@ -213,6 +258,23 @@ export const saveCoupon = (coupon: Omit<Coupon, 'id'> & { id?: string }): Coupon
     persistCouponsToServer(updated).catch(() => {});
   } catch (e) {
     console.error('Failed to save coupons:', e);
+  }
+  return updated;
+};
+
+export const resetCouponUsage = (identifier: string): Coupon[] => {
+  const current = getCoupons();
+  const updated = current.map((c) => {
+    if (c.id === identifier || c.code.toUpperCase() === identifier.toUpperCase()) {
+      return { ...c, usage_count: 0, used_by: {}, is_active: true };
+    }
+    return c;
+  });
+  try {
+    localStorage.setItem(COUPONS_STORAGE_KEY, JSON.stringify(updated));
+    persistCouponsToServer(updated).catch(() => {});
+  } catch (e) {
+    console.error('Failed to reset coupon usage:', e);
   }
   return updated;
 };
@@ -261,20 +323,28 @@ export const resetToDefaultCoupons = (): Coupon[] => {
 export const validateCouponAsync = async (
   rawCode: string,
   subtotal: number
-): Promise<{ valid: boolean; coupon?: Coupon; error?: string }> => {
+): Promise<{ valid: boolean; coupon?: Coupon; error?: string; requiresAuth?: boolean }> => {
   const code = rawCode.trim().toUpperCase();
   if (!code) {
     return { valid: false, error: 'Please enter a coupon code.' };
   }
 
   try {
+    const authHeaders = await getAuthHeaders();
     const res = await fetch('/api/coupons/validate', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({ code, subtotal }),
     });
+    const json = await res.json().catch(() => ({}));
+    if (res.status === 401 || json.requiresAuth) {
+      return {
+        valid: false,
+        requiresAuth: true,
+        error: json.error || 'Please sign in to your account to apply coupon codes.',
+      };
+    }
     if (res.ok) {
-      const json = await res.json();
       if (!json.notConfigured) {
         return json;
       }
@@ -321,6 +391,13 @@ export const validateCoupon = (
     return {
       valid: false,
       error: `Coupon "${match.code}" requires a minimum order value of ₹${match.min_order_amount.toLocaleString('en-IN')}.`,
+    };
+  }
+
+  if (match.max_uses && Number(match.max_uses) > 0 && Number(match.usage_count || 0) >= Number(match.max_uses)) {
+    return {
+      valid: false,
+      error: `Coupon "${match.code}" has reached its maximum redemption limit.`,
     };
   }
 

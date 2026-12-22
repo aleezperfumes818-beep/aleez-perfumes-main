@@ -25,6 +25,8 @@ import {
   ArrowRight,
   ShieldAlert,
   ExternalLink,
+  Search,
+  Users,
 } from 'lucide-react';
 import { Coupon } from '../types';
 import {
@@ -33,6 +35,7 @@ import {
   saveCoupon,
   deleteCoupon,
   toggleCouponStatus,
+  resetCouponUsage,
   resetToDefaultCoupons,
   generateStoreCreditCode,
 } from '../lib/couponService';
@@ -44,7 +47,8 @@ export const AdminCoupons: React.FC = () => {
   const defaultReturnFee = settings.return_fee ?? 100;
   const creditMonths = settings.store_credit_months ?? 6;
   const [coupons, setCoupons] = useState<Coupon[]>([]);
-  const [filterTab, setFilterTab] = useState<'all' | 'public' | 'private'>('all');
+  const [filterTab, setFilterTab] = useState<'all' | 'public' | 'private' | 'active' | 'ended'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isReturnCreditModalOpen, setIsReturnCreditModalOpen] = useState(false);
   const [editingCoupon, setEditingCoupon] = useState<Coupon | null>(null);
@@ -65,6 +69,12 @@ export const AdminCoupons: React.FC = () => {
     customer_name: string;
     customer_phone: string;
     order_reference: string;
+    limit_total: boolean;
+    max_uses: number;
+    limit_per_user: boolean;
+    max_uses_per_user: number;
+    usage_count: number;
+    reset_usage: boolean;
   }>({
     code: '',
     discount_type: 'percentage',
@@ -77,6 +87,12 @@ export const AdminCoupons: React.FC = () => {
     customer_name: '',
     customer_phone: '',
     order_reference: '',
+    limit_total: true,
+    max_uses: 50,
+    limit_per_user: true,
+    max_uses_per_user: 1,
+    usage_count: 0,
+    reset_usage: false,
   });
 
   // Dedicated Return Store Credit Form State
@@ -87,6 +103,8 @@ export const AdminCoupons: React.FC = () => {
     original_amount: number;
     return_fee_deducted: number;
     code: string;
+    max_uses: number;
+    max_uses_per_user: number;
   }>({
     order_reference: '',
     customer_name: '',
@@ -94,6 +112,8 @@ export const AdminCoupons: React.FC = () => {
     original_amount: 1199,
     return_fee_deducted: 100,
     code: generateStoreCreditCode(),
+    max_uses: 1,
+    max_uses_per_user: 1,
   });
 
   const loadData = async () => {
@@ -117,6 +137,8 @@ export const AdminCoupons: React.FC = () => {
         original_amount: Number(searchParams.get('amount')) || 1199,
         return_fee_deducted: defaultReturnFee,
         code: generateStoreCreditCode(),
+        max_uses: 1,
+        max_uses_per_user: 1,
       });
       setIsReturnCreditModalOpen(true);
       searchParams.delete('returnOrder');
@@ -168,6 +190,12 @@ export const AdminCoupons: React.FC = () => {
       customer_name: '',
       customer_phone: '',
       order_reference: '',
+      limit_total: true,
+      max_uses: 50,
+      limit_per_user: true,
+      max_uses_per_user: 1,
+      usage_count: 0,
+      reset_usage: false,
     });
     setIsModalOpen(true);
   };
@@ -180,12 +208,19 @@ export const AdminCoupons: React.FC = () => {
       original_amount: 1199,
       return_fee_deducted: defaultReturnFee,
       code: generateStoreCreditCode(),
+      max_uses: 1,
+      max_uses_per_user: 1,
     });
     setIsReturnCreditModalOpen(true);
   };
 
   const openEditModal = (coupon: Coupon) => {
     setEditingCoupon(coupon);
+    const hasGlobalLimit = coupon.max_uses !== null && coupon.max_uses !== undefined && Number(coupon.max_uses) > 0;
+    const hasPerUserLimit =
+      coupon.max_uses_per_user !== null &&
+      coupon.max_uses_per_user !== undefined &&
+      Number(coupon.max_uses_per_user) > 0;
     setFormData({
       code: coupon.code,
       discount_type: coupon.discount_type,
@@ -198,8 +233,22 @@ export const AdminCoupons: React.FC = () => {
       customer_name: coupon.customer_name || '',
       customer_phone: coupon.customer_phone || '',
       order_reference: coupon.order_reference || '',
+      limit_total: hasGlobalLimit,
+      max_uses: hasGlobalLimit ? Number(coupon.max_uses) : coupon.visibility === 'private' ? 1 : 50,
+      limit_per_user: hasPerUserLimit,
+      max_uses_per_user: hasPerUserLimit ? Number(coupon.max_uses_per_user) : 1,
+      usage_count: Number(coupon.usage_count) || 0,
+      reset_usage: false,
     });
     setIsModalOpen(true);
+  };
+
+  const handleResetUsage = (identifier: string, code: string) => {
+    if (window.confirm(`Reset usage count for "${code}" back to 0 and reactivate it?`)) {
+      const updated = resetCouponUsage(identifier);
+      setCoupons(updated);
+      showNotification('success', `Usage count reset to 0 for "${code}".`);
+    }
   };
 
   const handleToggle = (identifier: string, code: string) => {
@@ -247,6 +296,18 @@ export const AdminCoupons: React.FC = () => {
       expiry = new Date(expiry).toISOString();
     }
 
+    if (formData.limit_total && (!Number.isFinite(Number(formData.max_uses)) || Number(formData.max_uses) < 1)) {
+      showNotification('error', 'Total usage limit must be at least 1 (or select Unlimited).');
+      return;
+    }
+    if (
+      formData.limit_per_user &&
+      (!Number.isFinite(Number(formData.max_uses_per_user)) || Number(formData.max_uses_per_user) < 1)
+    ) {
+      showNotification('error', 'Per-customer usage limit must be at least 1 (or select Unlimited).');
+      return;
+    }
+
     const saved = saveCoupon({
       id: editingCoupon?.id,
       code: normalizedCode,
@@ -260,6 +321,10 @@ export const AdminCoupons: React.FC = () => {
       customer_name: formData.customer_name.trim() || undefined,
       customer_phone: formData.customer_phone.trim() || undefined,
       order_reference: formData.order_reference.trim() || undefined,
+      max_uses: formData.limit_total ? Math.floor(Number(formData.max_uses)) : null,
+      max_uses_per_user: formData.limit_per_user ? Math.floor(Number(formData.max_uses_per_user)) : null,
+      usage_count: editingCoupon ? (formData.reset_usage ? 0 : Math.max(0, Math.floor(Number(formData.usage_count) || 0))) : 0,
+      used_by: formData.reset_usage ? {} : editingCoupon?.used_by,
     });
 
     setCoupons(saved);
@@ -300,22 +365,40 @@ export const AdminCoupons: React.FC = () => {
       order_reference: returnCreditData.order_reference.trim() || undefined,
       original_amount: returnCreditData.original_amount,
       return_fee_deducted: returnCreditData.return_fee_deducted,
+      max_uses: Math.max(1, Math.floor(Number(returnCreditData.max_uses) || 1)),
+      max_uses_per_user: Math.max(1, Math.floor(Number(returnCreditData.max_uses_per_user) || 1)),
     });
 
     setCoupons(saved);
     setIsReturnCreditModalOpen(false);
-    showNotification('success', `Private Store Credit code "${code}" (₹${netCredit}) issued successfully! Valid for 6 months.`);
+    showNotification(
+      'success',
+      `Private Store Credit code "${code}" (₹${netCredit}) issued! Valid ${creditMonths} months, max ${Math.max(1, Math.floor(Number(returnCreditData.max_uses) || 1))} use(s).`
+    );
   };
+
+  // Helpers
+  const isCouponLimitReached = (c: Coupon) =>
+    c.max_uses !== null && c.max_uses !== undefined && Number(c.max_uses) > 0 && Number(c.usage_count || 0) >= Number(c.max_uses);
+  const isCouponExpired = (c: Coupon) => Boolean(c.expires_at && new Date(c.expires_at).getTime() < Date.now());
 
   // Metrics
   const totalCount = coupons.length;
-  const activeCount = coupons.filter((c) => c.is_active !== false).length;
+  const activeCount = coupons.filter((c) => c.is_active !== false && !isCouponExpired(c) && !isCouponLimitReached(c)).length;
   const publicCount = coupons.filter((c) => c.visibility !== 'private').length;
   const privateCount = coupons.filter((c) => c.visibility === 'private').length;
+  const endedCount = coupons.filter((c) => c.is_active === false || isCouponExpired(c) || isCouponLimitReached(c)).length;
 
   const filteredCoupons = coupons.filter((c) => {
-    if (filterTab === 'public') return c.visibility !== 'private';
-    if (filterTab === 'private') return c.visibility === 'private';
+    if (filterTab === 'public' && c.visibility === 'private') return false;
+    if (filterTab === 'private' && c.visibility !== 'private') return false;
+    if (filterTab === 'active' && (c.is_active === false || isCouponExpired(c) || isCouponLimitReached(c))) return false;
+    if (filterTab === 'ended' && !(c.is_active === false || isCouponExpired(c) || isCouponLimitReached(c))) return false;
+    if (searchQuery.trim()) {
+      const q = searchQuery.trim().toLowerCase();
+      const hay = `${c.code} ${c.description || ''} ${c.customer_name || ''} ${c.customer_phone || ''} ${c.order_reference || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
     return true;
   });
 
@@ -349,7 +432,7 @@ export const AdminCoupons: React.FC = () => {
             Coupon &amp; Credit Code Manager
           </h1>
           <p className="text-xs text-stone-500 font-light mt-0.5">
-            Manage Public Promo Codes (visible at checkout) and Private Store Credits (issued privately for returns &amp; exchanges).
+            Manage Public Promo Codes and Private Store Credits. Customers must be <strong>signed in</strong> to apply any code, and every code supports editable global &amp; per-account usage limits.
           </p>
         </div>
 
@@ -421,54 +504,107 @@ export const AdminCoupons: React.FC = () => {
         </div>
       </div>
 
-      {/* Filter Tabs */}
-      <div className="flex items-center space-x-2 border-b border-luxury-border pb-2">
-        <button
-          type="button"
-          onClick={() => setFilterTab('all')}
-          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center space-x-1.5 ${
-            filterTab === 'all'
-              ? 'bg-black text-white'
-              : 'text-stone-600 hover:text-black hover:bg-stone-100'
-          }`}
-        >
-          <span>All Codes</span>
-          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/20">
-            {totalCount}
-          </span>
-        </button>
+      {/* Filter Tabs + Quick Search */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-luxury-border pb-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setFilterTab('all')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center space-x-1.5 ${
+              filterTab === 'all'
+                ? 'bg-black text-white'
+                : 'text-stone-600 hover:text-black hover:bg-stone-100'
+            }`}
+          >
+            <span>All</span>
+            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/20">
+              {totalCount}
+            </span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setFilterTab('public')}
-          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center space-x-1.5 ${
-            filterTab === 'public'
-              ? 'bg-emerald-700 text-white'
-              : 'text-stone-600 hover:text-emerald-700 hover:bg-stone-100'
-          }`}
-        >
-          <Globe className="w-3 h-3" />
-          <span>Public Promo Codes</span>
-          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/20">
-            {publicCount}
-          </span>
-        </button>
+          <button
+            type="button"
+            onClick={() => setFilterTab('public')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center space-x-1.5 ${
+              filterTab === 'public'
+                ? 'bg-emerald-700 text-white'
+                : 'text-stone-600 hover:text-emerald-700 hover:bg-stone-100'
+            }`}
+          >
+            <Globe className="w-3 h-3" />
+            <span>Public</span>
+            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/20">
+              {publicCount}
+            </span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setFilterTab('private')}
-          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center space-x-1.5 ${
-            filterTab === 'private'
-              ? 'bg-purple-700 text-white'
-              : 'text-stone-600 hover:text-purple-700 hover:bg-stone-100'
-          }`}
-        >
-          <Lock className="w-3 h-3" />
-          <span>Private Store Credits</span>
-          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/20">
-            {privateCount}
-          </span>
-        </button>
+          <button
+            type="button"
+            onClick={() => setFilterTab('private')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center space-x-1.5 ${
+              filterTab === 'private'
+                ? 'bg-purple-700 text-white'
+                : 'text-stone-600 hover:text-purple-700 hover:bg-stone-100'
+            }`}
+          >
+            <Lock className="w-3 h-3" />
+            <span>Private</span>
+            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/20">
+              {privateCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFilterTab('active')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center space-x-1.5 ${
+              filterTab === 'active'
+                ? 'bg-amber-600 text-white'
+                : 'text-stone-600 hover:text-amber-700 hover:bg-stone-100'
+            }`}
+          >
+            <span>Active</span>
+            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/20">
+              {activeCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFilterTab('ended')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center space-x-1.5 ${
+              filterTab === 'ended'
+                ? 'bg-stone-700 text-white'
+                : 'text-stone-600 hover:text-stone-900 hover:bg-stone-100'
+            }`}
+          >
+            <span>Used Up / Inactive</span>
+            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/20">
+              {endedCount}
+            </span>
+          </button>
+        </div>
+
+        <div className="relative w-full md:w-64">
+          <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search code, customer, order..."
+            className="w-full pl-8 pr-8 py-1.5 bg-white border border-luxury-border focus:border-black rounded-lg text-xs text-black outline-none"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-black"
+              aria-label="Clear search"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Coupons Table */}
@@ -510,13 +646,25 @@ export const AdminCoupons: React.FC = () => {
                 {filteredCoupons.map((coupon) => {
                   const isActive = coupon.is_active !== false;
                   const isPrivate = coupon.visibility === 'private';
-                  const isExpired = coupon.expires_at && new Date(coupon.expires_at).getTime() < Date.now();
+                  const isExpired = isCouponExpired(coupon);
+                  const isLimitReached = isCouponLimitReached(coupon);
+                  const usedCount = Number(coupon.usage_count) || 0;
+                  const hasGlobalCap = coupon.max_uses !== null && coupon.max_uses !== undefined && Number(coupon.max_uses) > 0;
+                  const globalCap = hasGlobalCap ? Number(coupon.max_uses) : 0;
+                  const usagePct = hasGlobalCap ? Math.min(100, Math.round((usedCount / globalCap) * 100)) : 0;
+                  const hasPerUserCap =
+                    coupon.max_uses_per_user !== null &&
+                    coupon.max_uses_per_user !== undefined &&
+                    Number(coupon.max_uses_per_user) > 0;
+                  const daysLeft = coupon.expires_at
+                    ? Math.ceil((new Date(coupon.expires_at).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+                    : null;
 
                   return (
                     <tr
                       key={coupon.id || coupon.code}
                       className={`hover:bg-stone-50/70 transition-colors ${
-                        !isActive || isExpired ? 'opacity-60 bg-stone-50/40' : ''
+                        !isActive || isExpired || isLimitReached ? 'opacity-65 bg-stone-50/40' : ''
                       }`}
                     >
                       {/* Code & Visibility Badge */}
@@ -639,8 +787,12 @@ export const AdminCoupons: React.FC = () => {
                             </div>
                             {isExpired ? (
                               <span className="text-[10px] text-red-600 font-semibold block">EXPIRED</span>
+                            ) : isPrivate ? (
+                              <span className="text-[10px] text-purple-700 block">{creditMonths}-Month Validity</span>
                             ) : (
-                              <span className="text-[10px] text-emerald-700 block">6-Month Guarantee</span>
+                              <span className="text-[10px] text-emerald-700 block">
+                                {daysLeft !== null && daysLeft >= 0 ? `${daysLeft}d left` : 'Active'}
+                              </span>
                             )}
                           </div>
                         ) : (
@@ -648,9 +800,35 @@ export const AdminCoupons: React.FC = () => {
                         )}
                       </td>
 
-                      {/* Usage Count */}
-                      <td className="py-3 px-4 text-center font-mono font-medium text-stone-700">
-                        {coupon.usage_count || 0}
+                      {/* Usage & Limits */}
+                      <td className="py-3 px-4 text-center">
+                        <div className="space-y-1 min-w-[92px] mx-auto">
+                          <div className="font-mono text-[11px] font-semibold text-stone-800">
+                            {usedCount} / {hasGlobalCap ? globalCap : '∞'}
+                          </div>
+                          {hasGlobalCap && (
+                            <div className="w-full h-1.5 bg-stone-200 rounded-full overflow-hidden">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  isLimitReached
+                                    ? 'bg-red-500'
+                                    : usagePct >= 75
+                                    ? 'bg-amber-500'
+                                    : 'bg-emerald-600'
+                                }`}
+                                style={{ width: `${usagePct}%` }}
+                              />
+                            </div>
+                          )}
+                          <div className="text-[10px] font-mono text-stone-500">
+                            {hasPerUserCap ? `${coupon.max_uses_per_user}/account` : '∞/account'}
+                          </div>
+                          {isLimitReached && (
+                            <span className="inline-block text-[9px] font-bold uppercase tracking-wider text-red-700 bg-red-50 border border-red-200 px-1.5 py-0.5 rounded">
+                              Limit Hit
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       {/* Status Toggle */}
@@ -659,12 +837,12 @@ export const AdminCoupons: React.FC = () => {
                           type="button"
                           onClick={() => handleToggle(coupon.id || coupon.code, coupon.code)}
                           className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] uppercase tracking-wider font-semibold transition-colors ${
-                            isActive && !isExpired
+                            isActive && !isExpired && !isLimitReached
                               ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
                               : 'bg-stone-200 text-stone-600 hover:bg-stone-300'
                           }`}
                         >
-                          {isActive && !isExpired ? (
+                          {isActive && !isExpired && !isLimitReached ? (
                             <>
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
                               <span>Active</span>
@@ -672,7 +850,7 @@ export const AdminCoupons: React.FC = () => {
                           ) : (
                             <>
                               <span className="w-1.5 h-1.5 rounded-full bg-stone-400" />
-                              <span>Inactive</span>
+                              <span>{isLimitReached ? 'Used Up' : isExpired ? 'Expired' : 'Inactive'}</span>
                             </>
                           )}
                         </button>
@@ -680,7 +858,17 @@ export const AdminCoupons: React.FC = () => {
 
                       {/* Actions */}
                       <td className="py-3 px-4 text-right">
-                        <div className="flex items-center justify-end space-x-1.5">
+                        <div className="flex items-center justify-end space-x-1">
+                          {usedCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleResetUsage(coupon.id || coupon.code, coupon.code)}
+                              className="p-1.5 text-amber-700 hover:bg-amber-50 rounded transition-colors"
+                              title="Reset usage count to 0 & reactivate"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           {isPrivate && (
                             <>
                               <button
@@ -902,7 +1090,47 @@ export const AdminCoupons: React.FC = () => {
                   className="w-full px-3 py-2 border-2 border-purple-600 rounded font-mono uppercase text-black font-bold text-sm tracking-widest bg-purple-50/30 outline-none"
                 />
                 <p className="text-[10px] text-stone-400 mt-1">
-                  🔒 Private Code: Hidden from public checkout lists. Pre-set with 6-month validity.
+                  🔒 Private Code: Hidden from public checkout lists. Pre-set with {creditMonths}-month validity.
+                </p>
+              </div>
+
+              {/* Usage Limit Controls for Store Credit */}
+              <div className="grid grid-cols-2 gap-3 p-3 bg-stone-50 border border-stone-200 rounded-lg">
+                <div>
+                  <label className="block text-stone-600 uppercase tracking-wider font-semibold text-[10px] mb-1">
+                    Total Uses Allowed
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    value={returnCreditData.max_uses}
+                    onChange={(e) =>
+                      setReturnCreditData((prev) => ({ ...prev, max_uses: Math.max(1, parseInt(e.target.value, 10) || 1) }))
+                    }
+                    className="w-full px-2.5 py-1.5 bg-white border border-stone-300 rounded font-mono font-bold text-black"
+                  />
+                </div>
+                <div>
+                  <label className="block text-stone-600 uppercase tracking-wider font-semibold text-[10px] mb-1">
+                    Uses Per Account
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    value={returnCreditData.max_uses_per_user}
+                    onChange={(e) =>
+                      setReturnCreditData((prev) => ({
+                        ...prev,
+                        max_uses_per_user: Math.max(1, parseInt(e.target.value, 10) || 1),
+                      }))
+                    }
+                    className="w-full px-2.5 py-1.5 bg-white border border-stone-300 rounded font-mono font-bold text-black"
+                  />
+                </div>
+                <p className="col-span-2 text-[10px] text-stone-500">
+                  Defaults to <strong>1 total use / 1 per signed-in account</strong> for return credits. You can edit this anytime later.
                 </p>
               </div>
 
@@ -959,7 +1187,13 @@ export const AdminCoupons: React.FC = () => {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => setFormData((prev) => ({ ...prev, visibility: 'public' }))}
+                    onClick={() =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        visibility: 'public',
+                        max_uses: !editingCoupon && prev.max_uses === 1 ? 50 : prev.max_uses,
+                      }))
+                    }
                     className={`py-2 px-3 border rounded text-left transition-all ${
                       formData.visibility === 'public'
                         ? 'border-emerald-700 bg-emerald-50 text-emerald-900 font-semibold ring-1 ring-emerald-600'
@@ -977,7 +1211,14 @@ export const AdminCoupons: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => setFormData((prev) => ({ ...prev, visibility: 'private' }))}
+                    onClick={() =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        visibility: 'private',
+                        max_uses: !editingCoupon ? 1 : prev.max_uses,
+                        limit_total: !editingCoupon ? true : prev.limit_total,
+                      }))
+                    }
                     className={`py-2 px-3 border rounded text-left transition-all ${
                       formData.visibility === 'private'
                         ? 'border-purple-700 bg-purple-50 text-purple-900 font-semibold ring-1 ring-purple-600'
@@ -1072,6 +1313,157 @@ export const AdminCoupons: React.FC = () => {
                   />
                 </div>
               )}
+
+              {/* Usage Limits (Comfortable Presets + Editable Numbers) */}
+              <div className="p-4 bg-stone-50 border border-stone-200 rounded-lg space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-stone-800 flex items-center space-x-1.5">
+                    <Users className="w-3.5 h-3.5 text-black" />
+                    <span>Usage Limits (Login Required)</span>
+                  </span>
+                  <span className="text-[10px] text-stone-500 font-mono">Editable anytime</span>
+                </div>
+
+                {/* Global Total Uses */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-semibold text-stone-700">
+                      Total Uses (Across All Customers)
+                    </label>
+                    <div className="inline-flex rounded border border-stone-300 bg-white overflow-hidden text-[10px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setFormData((prev) => ({ ...prev, limit_total: true, max_uses: Math.max(1, prev.max_uses || 50) }))}
+                        className={`px-2.5 py-1 transition-colors ${formData.limit_total ? 'bg-black text-white' : 'text-stone-600 hover:bg-stone-100'}`}
+                      >
+                        Limited
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFormData((prev) => ({ ...prev, limit_total: false }))}
+                        className={`px-2.5 py-1 transition-colors ${!formData.limit_total ? 'bg-black text-white' : 'text-stone-600 hover:bg-stone-100'}`}
+                      >
+                        Unlimited
+                      </button>
+                    </div>
+                  </div>
+                  {formData.limit_total && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="number"
+                        min="1"
+                        max="1000000"
+                        value={formData.max_uses}
+                        onChange={(e) => setFormData((prev) => ({ ...prev, max_uses: Math.max(1, parseInt(e.target.value, 10) || 1) }))}
+                        className="w-24 px-2.5 py-1.5 bg-white border border-stone-300 rounded font-mono font-bold text-black focus:border-black outline-none"
+                      />
+                      {[1, 10, 25, 50, 100].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setFormData((prev) => ({ ...prev, max_uses: preset }))}
+                          className={`px-2 py-1 rounded border text-[10px] font-mono font-semibold transition-colors ${
+                            formData.max_uses === preset
+                              ? 'bg-black text-white border-black'
+                              : 'bg-white text-stone-600 border-stone-300 hover:border-black'
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Per-Customer Uses */}
+                <div className="space-y-2 pt-2 border-t border-stone-200">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-semibold text-stone-700">
+                      Uses Per Signed-In Account
+                    </label>
+                    <div className="inline-flex rounded border border-stone-300 bg-white overflow-hidden text-[10px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            limit_per_user: true,
+                            max_uses_per_user: Math.max(1, prev.max_uses_per_user || 1),
+                          }))
+                        }
+                        className={`px-2.5 py-1 transition-colors ${formData.limit_per_user ? 'bg-black text-white' : 'text-stone-600 hover:bg-stone-100'}`}
+                      >
+                        Limited
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFormData((prev) => ({ ...prev, limit_per_user: false }))}
+                        className={`px-2.5 py-1 transition-colors ${!formData.limit_per_user ? 'bg-black text-white' : 'text-stone-600 hover:bg-stone-100'}`}
+                      >
+                        Unlimited
+                      </button>
+                    </div>
+                  </div>
+                  {formData.limit_per_user && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="number"
+                        min="1"
+                        max="100"
+                        value={formData.max_uses_per_user}
+                        onChange={(e) =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            max_uses_per_user: Math.max(1, parseInt(e.target.value, 10) || 1),
+                          }))
+                        }
+                        className="w-24 px-2.5 py-1.5 bg-white border border-stone-300 rounded font-mono font-bold text-black focus:border-black outline-none"
+                      />
+                      {[1, 2, 3, 5].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setFormData((prev) => ({ ...prev, max_uses_per_user: preset }))}
+                          className={`px-2 py-1 rounded border text-[10px] font-mono font-semibold transition-colors ${
+                            formData.max_uses_per_user === preset
+                              ? 'bg-black text-white border-black'
+                              : 'bg-white text-stone-600 border-stone-300 hover:border-black'
+                          }`}
+                        >
+                          {preset}x
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Live Plain-English Summary + Reset Usage when editing */}
+                <div className="pt-2 border-t border-stone-200 space-y-2">
+                  <p className="text-[11px] text-stone-600 leading-relaxed">
+                    <strong>Rule:</strong> Must be signed in. Each customer can use this code{' '}
+                    <strong>{formData.limit_per_user ? `${formData.max_uses_per_user} time${formData.max_uses_per_user === 1 ? '' : 's'}` : 'unlimited times'}</strong>, up to{' '}
+                    <strong>{formData.limit_total ? `${formData.max_uses} total use${formData.max_uses === 1 ? '' : 's'}` : 'unlimited total uses'}</strong>.
+                  </p>
+                  {editingCoupon && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <span className="text-[10px] font-mono text-stone-500">
+                        Currently used: <strong className="text-black">{formData.reset_usage ? 0 : formData.usage_count}</strong> time(s)
+                        {editingCoupon.used_by && Object.keys(editingCoupon.used_by).length > 0 && !formData.reset_usage
+                          ? ` • ${Object.keys(editingCoupon.used_by).length} unique account(s)`
+                          : ''}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setFormData((prev) => ({ ...prev, reset_usage: true, usage_count: 0 }))}
+                        className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded text-[10px] font-semibold flex items-center space-x-1 transition-colors"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>{formData.reset_usage ? 'Will Reset on Save' : 'Reset Usage to 0'}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
 
               {/* Minimum Order Value */}
               <div>
