@@ -1618,26 +1618,34 @@ app.post('/api/admin/products', adminLimiter, requireAdmin, async (req, res) => 
       savedProduct.description = cleanDesc;
     }
 
-    // Handle product images if provided
+    // Handle product images if provided (deduplicate by URL so repeated saves never double rows)
     let savedImages = [];
     if (product.images && Array.isArray(product.images) && product.images.length > 0) {
-      await supabase.from('product_images').delete().eq('product_id', productId);
+      const seenUrls = new Set();
+      const dedupedImages = [];
+      for (const img of product.images) {
+        const url = (typeof img === 'string' ? img : img?.image_url || '').trim();
+        if (!url || seenUrls.has(url)) continue;
+        seenUrls.add(url);
+        dedupedImages.push({
+          product_id: productId,
+          image_url: url,
+          alt_text: (typeof img === 'object' && img?.alt_text) || product.name,
+          display_order: dedupedImages.length + 1,
+          is_primary: dedupedImages.length === 0,
+        });
+      }
 
-      const imagesToInsert = product.images.map((img, idx) => ({
-        product_id: productId,
-        image_url: typeof img === 'string' ? img : img.image_url,
-        alt_text: (typeof img === 'object' && img.alt_text) || product.name,
-        display_order: (typeof img === 'object' && img.display_order) || idx + 1,
-        is_primary: typeof img === 'object' && img.is_primary !== undefined ? img.is_primary : idx === 0,
-      }));
+      if (dedupedImages.length > 0) {
+        await supabase.from('product_images').delete().eq('product_id', productId);
+        const { data: imgData, error: imgError } = await supabase
+          .from('product_images')
+          .insert(dedupedImages)
+          .select('*');
 
-      const { data: imgData, error: imgError } = await supabase
-        .from('product_images')
-        .insert(imagesToInsert)
-        .select('*');
-
-      if (!imgError && imgData) {
-        savedImages = imgData;
+        if (!imgError && imgData) {
+          savedImages = imgData;
+        }
       }
     }
 

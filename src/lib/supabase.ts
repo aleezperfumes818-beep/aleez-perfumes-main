@@ -166,6 +166,14 @@ const mapProductRecord = (p: any): Product => {
   const sp50 = parsed.sale_price_50ml !== undefined ? parsed.sale_price_50ml : (p.sale_price_50ml !== undefined && p.sale_price_50ml !== null ? Number(p.sale_price_50ml) : (p.sale_price ? Number(p.sale_price) : null));
   const p100 = parsed.price_100ml ?? (p.price_100ml !== undefined && p.price_100ml !== null ? Number(p.price_100ml) : Math.round(p50 * 1.6));
   const sp100 = parsed.sale_price_100ml !== undefined ? parsed.sale_price_100ml : (p.sale_price_100ml !== undefined && p.sale_price_100ml !== null ? Number(p.sale_price_100ml) : null);
+  const rawImages = Array.isArray(p.product_images) ? p.product_images : Array.isArray(p.images) ? p.images : [];
+  const seenUrls = new Set<string>();
+  const images = rawImages.filter((img: any) => {
+    const url = (img?.image_url || '').trim();
+    if (!url || seenUrls.has(url)) return false;
+    seenUrls.add(url);
+    return true;
+  });
   return {
     ...p,
     description: parsed.cleanDescription,
@@ -178,7 +186,7 @@ const mapProductRecord = (p: any): Product => {
     size_options: parsed.size_options,
     size_selector_type: parsed.size_selector_type,
     volume_label: parsed.volume_label,
-    images: p.product_images || p.images || [],
+    images,
   };
 };
 
@@ -482,14 +490,21 @@ export const dbService = {
         if (!dbErr && dbData) {
           savedToBackend = true;
           if (updatedProduct.images && updatedProduct.images.length > 0) {
+            const seenUrls = new Set<string>();
+            const dedupedImgs = updatedProduct.images.filter((img) => {
+              const url = (img?.image_url || '').trim();
+              if (!url || seenUrls.has(url)) return false;
+              seenUrls.add(url);
+              return true;
+            });
             await supabase.from('product_images').delete().eq('product_id', updatedProduct.id);
             await supabase.from('product_images').insert(
-              updatedProduct.images.map((img, idx) => ({
+              dedupedImgs.map((img, idx) => ({
                 product_id: updatedProduct.id,
-                image_url: img.image_url,
+                image_url: img.image_url.trim(),
                 alt_text: img.alt_text || updatedProduct.name,
-                display_order: img.display_order || idx + 1,
-                is_primary: img.is_primary,
+                display_order: idx + 1,
+                is_primary: idx === 0,
               }))
             );
           }
