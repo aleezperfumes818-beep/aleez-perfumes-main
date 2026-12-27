@@ -1591,13 +1591,13 @@ app.post('/api/admin/products', adminLimiter, requireAdmin, async (req, res) => 
     let { data: savedProduct, error: pError } = await supabase
       .from('products')
       .upsert(dbPayload)
-      .select('*')
+      .select('*, categories(name)')
       .single();
 
     // If optional column 'inspired_by' is not yet in Supabase table, strip and retry safely
     if (pError && pError.message && pError.message.includes('inspired_by')) {
       delete dbPayload.inspired_by;
-      const retry = await supabase.from('products').upsert(dbPayload).select('*').single();
+      const retry = await supabase.from('products').upsert(dbPayload).select('*, categories(name)').single();
       savedProduct = retry.data;
       pError = retry.error;
     }
@@ -1607,8 +1607,9 @@ app.post('/api/admin/products', adminLimiter, requireAdmin, async (req, res) => 
       return res.status(500).json({ error: pError.message });
     }
 
-    // Attach prices and clean description to return object
+    // Attach prices, category_name, and clean description to return object
     if (savedProduct) {
+      savedProduct.category_name = savedProduct.categories?.name || product.category_name || undefined;
       savedProduct.price = p50;
       savedProduct.sale_price = sp50;
       savedProduct.price_50ml = p50;

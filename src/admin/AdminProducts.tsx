@@ -188,7 +188,7 @@ export const AdminProducts: React.FC = () => {
       name: product.name,
       inspired_by: product.inspired_by || '',
       slug: product.slug,
-      category_id: product.category_id,
+      category_id: product.category_id || '',
       price: (product.price_50ml ?? product.price ?? '').toString(),
       sale_price: product.sale_price_50ml !== null && product.sale_price_50ml !== undefined ? product.sale_price_50ml.toString() : (product.sale_price !== null && product.sale_price !== undefined ? product.sale_price.toString() : ''),
       price_50ml: (product.price_50ml ?? product.price ?? '').toString(),
@@ -467,7 +467,7 @@ export const AdminProducts: React.FC = () => {
         inspired_by: formData.inspired_by.trim(),
         slug: formData.slug.trim(),
         category_id: formData.category_id,
-        category_name: selectedCat?.name || 'Fragrance',
+        category_name: selectedCat?.name || undefined,
         price: basePrice,
         sale_price: baseSalePrice,
         price_50ml: p50,
@@ -731,7 +731,7 @@ export const AdminProducts: React.FC = () => {
                       </td>
 
                       <td className="py-3 px-4 text-stone-600">
-                        {p.category_name || 'Unassigned'}
+                        {categories.find((c) => c.id === p.category_id)?.name || p.category_name || 'Unassigned'}
                       </td>
 
                       <td className="py-3 px-4">
@@ -928,10 +928,11 @@ export const AdminProducts: React.FC = () => {
                       Category / Collection *
                     </label>
                     <select
-                      value={formData.category_id}
+                      value={formData.category_id || ''}
                       onChange={(e) => setFormData({ ...formData, category_id: e.target.value })}
                       className="w-full bg-stone-50 border border-luxury-border focus:border-luxury-gold rounded px-3 py-2 text-xs text-luxury-dark focus:outline-none"
                     >
+                      <option value="">— Select Category —</option>
                       {categories.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.name}

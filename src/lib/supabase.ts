@@ -174,8 +174,13 @@ const mapProductRecord = (p: any): Product => {
     seenUrls.add(url);
     return true;
   });
+  const joinedCategoryName =
+    p.categories && typeof p.categories === 'object' && typeof p.categories.name === 'string'
+      ? p.categories.name
+      : undefined;
   return {
     ...p,
+    category_name: joinedCategoryName || p.category_name || undefined,
     description: parsed.cleanDescription,
     price: p50,
     sale_price: sp50,
@@ -313,7 +318,7 @@ export const dbService = {
           const { data, error } = await withTimeout(
             supabase
               .from('products')
-              .select('*, product_images(*)')
+              .select('*, product_images(*), categories(name)')
               .order('created_at', { ascending: false })
           );
 
