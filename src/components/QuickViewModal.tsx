@@ -14,29 +14,15 @@ interface QuickViewModalProps {
 }
 
 export const QuickViewModal: React.FC<QuickViewModalProps> = ({ product, onClose }) => {
-  const [selectedImageIndex, setSelectedImageIndex] = useState(0);
-  const [quantity, setQuantity] = useState(1);
-  const [justAdded, setJustAdded] = useState(false);
-
-  const { addToCart, setIsCartOpen } = useCart();
-  const { isInWishlist, toggleWishlist } = useWishlist();
-  const { formatPrice } = useSettings();
-  const navigate = useNavigate();
-
-  // Keyboard navigation: Escape key closes modal
-  React.useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && product) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [product, onClose]);
-
   if (!product) return null;
+  return <QuickViewModalContent key={product.id} product={product} onClose={onClose} />;
+};
 
-  // Available size options
+const QuickViewModalContent: React.FC<{ product: Product; onClose: () => void }> = ({
+  product,
+  onClose,
+}) => {
+  // Available size options (computed before hooks so initial size matches this product)
   const defaultSizeOptions = [
     {
       size: '50ml',
@@ -66,9 +52,28 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({ product, onClose
         ]
       : defaultSizeOptions;
 
+  const [selectedImageIndex, setSelectedImageIndex] = useState(0);
+  const [quantity, setQuantity] = useState(1);
+  const [justAdded, setJustAdded] = useState(false);
   const [selectedSize, setSelectedSize] = useState<string>(
     sizeOptions[0]?.size || '50ml'
   );
+
+  const { addToCart, setIsCartOpen } = useCart();
+  const { isInWishlist, toggleWishlist } = useWishlist();
+  const { formatPrice } = useSettings();
+  const navigate = useNavigate();
+
+  // Keyboard navigation: Escape key closes modal
+  React.useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
 
   const activeOption =
     sizeOptions.find((opt) => opt.size.toLowerCase() === selectedSize.toLowerCase()) ||
@@ -222,7 +227,11 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({ product, onClose
                   <label className="block text-[11px] uppercase tracking-wider text-neutral-600 font-semibold">
                     Select Size
                   </label>
-                  <div className={`grid grid-cols-${Math.min(sizeOptions.length, 3)} gap-2`}>
+                  <div
+                    className={`grid gap-2 ${
+                      sizeOptions.length >= 3 ? 'grid-cols-3' : 'grid-cols-2'
+                    }`}
+                  >
                     {sizeOptions.map((opt) => {
                       const isSelected = selectedSize.toLowerCase() === opt.size.toLowerCase();
                       const optPrice = opt.price;
