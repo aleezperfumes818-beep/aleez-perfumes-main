@@ -1250,60 +1250,158 @@ app.post('/api/auth/recover-fallback', authLimiter, async (req, res) => {
 });
 
 // --- 3E. VIP CIRCLE & NEW RELEASE ANNOUNCEMENTS SUBSCRIPTION ---
+const NEWSLETTER_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const normalizeSubscribersList = (rawList) => {
+  const list = Array.isArray(rawList) ? rawList : [];
+  const byEmail = new Map();
+
+  for (const entry of list) {
+    const rawEmail = typeof entry === 'string' ? entry : entry?.email;
+    if (typeof rawEmail !== 'string') continue;
+    const cleanEmail = rawEmail.trim().toLowerCase();
+    if (!NEWSLETTER_EMAIL_REGEX.test(cleanEmail)) continue;
+
+    const normalized =
+      typeof entry === 'object' && entry !== null
+        ? {
+            ...entry,
+            email: cleanEmail,
+            status: entry.status === 'unsubscribed' ? 'unsubscribed' : 'active',
+            subscribed_at: entry.subscribed_at || null,
+          }
+        : {
+            email: cleanEmail,
+            status: 'active',
+            subscribed_at: null,
+          };
+
+    const existing = byEmail.get(cleanEmail);
+    if (!existing) {
+      byEmail.set(cleanEmail, normalized);
+    } else {
+      const existingTs = Date.parse(existing.resubscribed_at || existing.unsubscribed_at || existing.subscribed_at || '') || 0;
+      const nextTs = Date.parse(normalized.resubscribed_at || normalized.unsubscribed_at || normalized.subscribed_at || '') || 0;
+      if (nextTs >= existingTs) {
+        byEmail.set(cleanEmail, { ...existing, ...normalized });
+      }
+    }
+  }
+
+  return Array.from(byEmail.values()).sort((a, b) => {
+    const tsA = Date.parse(a.resubscribed_at || a.subscribed_at || a.unsubscribed_at || '') || 0;
+    const tsB = Date.parse(b.resubscribed_at || b.subscribed_at || b.unsubscribed_at || '') || 0;
+    return tsB - tsA;
+  });
+};
+
+const readSubscribersFromDb = async () => {
+  if (!supabase) {
+    throw new Error('Database service is currently unavailable.');
+  }
+  const { data, error } = await supabase
+    .from('store_settings')
+    .select('value')
+    .eq('key', 'subscribers')
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(error.message || 'Failed to read subscribers from database.');
+  }
+  return normalizeSubscribersList(data?.value);
+};
+
+const writeSubscribersToDb = async (subscribers) => {
+  if (!supabase) {
+    throw new Error('Database service is currently unavailable.');
+  }
+  const normalized = normalizeSubscribersList(subscribers);
+  const { error } = await supabase
+    .from('store_settings')
+    .upsert(
+      {
+        key: 'subscribers',
+        value: normalized,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'key' }
+    );
+
+  if (error) {
+    throw new Error(error.message || 'Failed to save subscribers to database.');
+  }
+  return normalized;
+};
+
 app.post('/api/newsletter/subscribe', authLimiter, async (req, res) => {
   try {
-    const { email } = req.body;
+    const { email } = req.body || {};
     if (!email || typeof email !== 'string') {
       return res.status(400).json({ success: false, error: 'A valid email address is required.' });
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(cleanEmail)) {
+    if (!NEWSLETTER_EMAIL_REGEX.test(cleanEmail)) {
       return res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
     }
 
-    // Persist to Supabase store_settings ('subscribers')
-    if (supabase) {
-      try {
-        const { data: existingSettings } = await supabase
-          .from('store_settings')
-          .select('value')
-          .eq('key', 'subscribers')
-          .maybeSingle();
+    let alreadyActive = false;
+    let reactivated = false;
 
-        const currentSubscribers = Array.isArray(existingSettings?.value) ? existingSettings.value : [];
-        const isAlreadySubscribed = currentSubscribers.some(
-          (s) => (typeof s === 'string' ? s.toLowerCase() : s?.email?.toLowerCase()) === cleanEmail
-        );
+    if (!supabase) {
+      return res.status(503).json({ success: false, error: 'Subscription service is temporarily unavailable.' });
+    }
 
-        if (!isAlreadySubscribed) {
-          const updatedSubscribers = [
-            ...currentSubscribers,
-            { email: cleanEmail, subscribed_at: new Date().toISOString(), status: 'active' },
-          ];
+    const currentSubscribers = await readSubscribersFromDb();
+    const existingIdx = currentSubscribers.findIndex((s) => s.email === cleanEmail);
+    const now = new Date().toISOString();
 
-          await supabase
-            .from('store_settings')
-            .upsert({
-              key: 'subscribers',
-              value: updatedSubscribers,
-              updated_at: new Date().toISOString(),
-            }, { onConflict: 'key' });
-        }
-      } catch (dbErr) {
-        console.warn('[Newsletter] Failed to persist subscriber to DB:', dbErr.message);
+    if (existingIdx >= 0) {
+      if (currentSubscribers[existingIdx].status === 'unsubscribed') {
+        const updated = [...currentSubscribers];
+        const nextEntry = {
+          ...updated[existingIdx],
+          email: cleanEmail,
+          status: 'active',
+          subscribed_at: updated[existingIdx].subscribed_at || now,
+          resubscribed_at: now,
+        };
+        delete nextEntry.unsubscribed_at;
+        delete nextEntry.unsubscribe_reason;
+        updated[existingIdx] = nextEntry;
+        await writeSubscribersToDb(updated);
+        reactivated = true;
+      } else {
+        alreadyActive = true;
       }
+    } else {
+      await writeSubscribersToDb([
+        { email: cleanEmail, subscribed_at: now, status: 'active', source: 'homepage' },
+        ...currentSubscribers,
+      ]);
+    }
+
+    if (alreadyActive) {
+      return res.json({
+        success: true,
+        alreadySubscribed: true,
+        message: 'You are already subscribed to the Aleez Parfums Circle.',
+      });
     }
 
     // Dispatch welcome email via Resend
-    await sendNewsletterWelcomeEmail({ email: cleanEmail }).catch((e) =>
-      console.warn('[EmailService] VIP welcome email warning:', e)
-    );
+    const emailResult = await sendNewsletterWelcomeEmail({ email: cleanEmail }).catch((e) => {
+      console.warn('[EmailService] VIP welcome email warning:', e);
+      return { success: false };
+    });
 
     return res.json({
       success: true,
-      message: 'Welcome to the Aleez Parfums Circle! You will receive private announcements for all new releases.',
+      reactivated,
+      emailSent: Boolean(emailResult?.success),
+      message: reactivated
+        ? 'Welcome back to the Aleez Parfums Circle! Your subscription has been reactivated.'
+        : 'Welcome to the Aleez Parfums Circle! You will receive private announcements for all new releases.',
     });
   } catch (err) {
     console.error('Newsletter subscribe error:', err);
@@ -1320,55 +1418,45 @@ app.post('/api/newsletter/unsubscribe', authLimiter, async (req, res) => {
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(cleanEmail)) {
+    if (!NEWSLETTER_EMAIL_REGEX.test(cleanEmail)) {
       return res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
     }
 
-    if (supabase) {
-      const { data: existingSettings } = await supabase
-        .from('store_settings')
-        .select('value')
-        .eq('key', 'subscribers')
-        .maybeSingle();
+    if (!supabase) {
+      return res.status(503).json({ success: false, error: 'Subscription service is temporarily unavailable.' });
+    }
 
-      const currentSubscribers = Array.isArray(existingSettings?.value) ? existingSettings.value : [];
-      let matched = false;
-      const updatedSubscribers = currentSubscribers.map((entry) => {
-        const entryEmail = typeof entry === 'string' ? entry.toLowerCase() : entry?.email?.toLowerCase();
-        if (entryEmail === cleanEmail) {
-          matched = true;
-          return {
-            ...(typeof entry === 'object' && entry !== null ? entry : { email: cleanEmail }),
-            email: cleanEmail,
-            status: 'unsubscribed',
-            unsubscribed_at: new Date().toISOString(),
-            unsubscribe_reason: sanitizeText(reason || '', 120),
-          };
-        }
-        return entry;
-      });
+    const currentSubscribers = await readSubscribersFromDb();
+    const now = new Date().toISOString();
+    const cleanReason = sanitizeText(reason || '', 120);
+    let matched = false;
 
-      if (!matched) {
-        updatedSubscribers.push({
+    const updatedSubscribers = currentSubscribers.map((entry) => {
+      if (entry.email === cleanEmail) {
+        matched = true;
+        return {
+          ...entry,
           email: cleanEmail,
           status: 'unsubscribed',
-          unsubscribed_at: new Date().toISOString(),
-          unsubscribe_reason: sanitizeText(reason || '', 120),
-        });
+          unsubscribed_at: now,
+          unsubscribe_reason: cleanReason,
+        };
       }
+      return entry;
+    });
 
-      await supabase
-        .from('store_settings')
-        .upsert(
-          {
-            key: 'subscribers',
-            value: updatedSubscribers,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'key' }
-        );
+    if (!matched) {
+      updatedSubscribers.push({
+        email: cleanEmail,
+        status: 'unsubscribed',
+        subscribed_at: null,
+        unsubscribed_at: now,
+        unsubscribe_reason: cleanReason,
+        source: 'unsubscribe_form',
+      });
     }
+
+    await writeSubscribersToDb(updatedSubscribers);
 
     return res.json({
       success: true,
@@ -1595,28 +1683,23 @@ app.post('/api/admin/broadcast-new-release', adminLimiter, requireAdmin, async (
       return res.status(500).json({ success: false, error: 'Database service is currently unavailable.' });
     }
 
-    // 1. Fetch active subscribers from store_settings
-    const { data: existingSettings, error: dbErr } = await supabase
-      .from('store_settings')
-      .select('value')
-      .eq('key', 'subscribers')
-      .maybeSingle();
-
-    if (dbErr) {
-      console.error('[Broadcast] DB error fetching subscribers:', dbErr);
-      return res.status(500).json({ success: false, error: 'Failed to retrieve subscriber registry.' });
-    }
-
-    const subscriberList = Array.isArray(existingSettings?.value) ? existingSettings.value : [];
-    const activeEmails = subscriberList
-      .filter((s) => (typeof s === 'string' ? true : s?.status !== 'unsubscribed'))
-      .map((s) => (typeof s === 'string' ? s : s.email))
-      .filter(Boolean);
+    // 1. Fetch active deduplicated subscribers from store_settings
+    const subscriberList = await readSubscribersFromDb();
+    const activeEmails = Array.from(
+      new Set(
+        subscriberList
+          .filter((s) => s.status !== 'unsubscribed')
+          .map((s) => s.email)
+          .filter(Boolean)
+      )
+    );
 
     if (activeEmails.length === 0) {
       return res.json({
         success: true,
         count: 0,
+        total: 0,
+        failed: 0,
         message: 'No active subscribers found in the Aleez Circle yet. New subscribers who join will receive future announcements.',
       });
     }
@@ -1627,12 +1710,32 @@ app.post('/api/admin/broadcast-new-release', adminLimiter, requireAdmin, async (
     );
 
     const sentCount = results.filter((r) => r.status === 'fulfilled' && r.value?.success).length;
+    const failedCount = activeEmails.length - sentCount;
+
+    if (sentCount === 0) {
+      const firstError = results.find((r) => r.status === 'fulfilled' && !r.value?.success)?.value?.error;
+      const errDetail =
+        typeof firstError === 'string'
+          ? firstError
+          : firstError?.message || 'Email provider rejected the broadcast. Check RESEND_API_KEY and verified sender domain.';
+      return res.status(502).json({
+        success: false,
+        count: 0,
+        total: activeEmails.length,
+        failed: failedCount,
+        error: errDetail,
+      });
+    }
 
     return res.json({
       success: true,
       count: sentCount,
       total: activeEmails.length,
-      message: `Successfully broadcasted release announcement to ${sentCount} subscriber${sentCount === 1 ? '' : 's'}!`,
+      failed: failedCount,
+      message:
+        failedCount > 0
+          ? `Sent to ${sentCount} of ${activeEmails.length} active subscribers (${failedCount} failed).`
+          : `Successfully broadcasted release announcement to ${sentCount} subscriber${sentCount === 1 ? '' : 's'}!`,
     });
   } catch (err) {
     console.error('[Broadcast] Unexpected broadcast error:', err);
@@ -1971,19 +2074,130 @@ app.post('/api/admin/coupons', adminLimiter, requireAdmin, async (req, res) => {
 
 app.get('/api/admin/subscribers', adminLimiter, requireAdmin, async (req, res) => {
   try {
-    if (supabase) {
-      const { data, error } = await supabase
-        .from('store_settings')
-        .select('value')
-        .eq('key', 'subscribers')
-        .maybeSingle();
-      if (!error && Array.isArray(data?.value)) {
-        return res.json({ success: true, subscribers: data.value });
-      }
-    }
-    return res.json({ success: true, subscribers: [] });
+    const subscribers = await readSubscribersFromDb();
+    const active = subscribers.filter((s) => s.status !== 'unsubscribed').length;
+    const unsubscribed = subscribers.length - active;
+    return res.json({
+      success: true,
+      subscribers,
+      summary: { total: subscribers.length, active, unsubscribed },
+    });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/subscribers', adminLimiter, requireAdmin, async (req, res) => {
+  try {
+    const rawEmail = req.body?.email;
+    if (!rawEmail || typeof rawEmail !== 'string') {
+      return res.status(400).json({ success: false, error: 'A valid email address is required.' });
+    }
+    const cleanEmail = rawEmail.trim().toLowerCase();
+    if (!NEWSLETTER_EMAIL_REGEX.test(cleanEmail)) {
+      return res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
+    }
+
+    const current = await readSubscribersFromDb();
+    const now = new Date().toISOString();
+    const existingIdx = current.findIndex((s) => s.email === cleanEmail);
+    let updated;
+
+    if (existingIdx >= 0) {
+      updated = [...current];
+      const reactivated = {
+        ...updated[existingIdx],
+        email: cleanEmail,
+        status: 'active',
+        subscribed_at: updated[existingIdx].subscribed_at || now,
+        resubscribed_at: now,
+      };
+      delete reactivated.unsubscribed_at;
+      delete reactivated.unsubscribe_reason;
+      updated[existingIdx] = reactivated;
+    } else {
+      updated = [
+        { email: cleanEmail, status: 'active', subscribed_at: now, source: 'admin' },
+        ...current,
+      ];
+    }
+
+    const saved = await writeSubscribersToDb(updated);
+    const active = saved.filter((s) => s.status !== 'unsubscribed').length;
+    return res.json({
+      success: true,
+      subscribers: saved,
+      summary: { total: saved.length, active, unsubscribed: saved.length - active },
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.patch('/api/admin/subscribers', adminLimiter, requireAdmin, async (req, res) => {
+  try {
+    const rawEmail = req.body?.email;
+    const nextStatus = req.body?.status;
+    if (!rawEmail || typeof rawEmail !== 'string' || !['active', 'unsubscribed'].includes(nextStatus)) {
+      return res.status(400).json({ success: false, error: 'Valid email and status (active or unsubscribed) are required.' });
+    }
+    const cleanEmail = rawEmail.trim().toLowerCase();
+    const current = await readSubscribersFromDb();
+    const idx = current.findIndex((s) => s.email === cleanEmail);
+    if (idx === -1) {
+      return res.status(404).json({ success: false, error: 'Subscriber not found.' });
+    }
+
+    const now = new Date().toISOString();
+    const updated = [...current];
+    if (nextStatus === 'active') {
+      const entry = { ...updated[idx], status: 'active', resubscribed_at: now };
+      delete entry.unsubscribed_at;
+      delete entry.unsubscribe_reason;
+      updated[idx] = entry;
+    } else {
+      updated[idx] = {
+        ...updated[idx],
+        status: 'unsubscribed',
+        unsubscribed_at: now,
+        unsubscribe_reason: 'Updated by admin',
+      };
+    }
+
+    const saved = await writeSubscribersToDb(updated);
+    const active = saved.filter((s) => s.status !== 'unsubscribed').length;
+    return res.json({
+      success: true,
+      subscribers: saved,
+      summary: { total: saved.length, active, unsubscribed: saved.length - active },
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.delete('/api/admin/subscribers', adminLimiter, requireAdmin, async (req, res) => {
+  try {
+    const rawEmail = req.body?.email || req.query?.email;
+    if (!rawEmail || typeof rawEmail !== 'string') {
+      return res.status(400).json({ success: false, error: 'Subscriber email is required.' });
+    }
+    const cleanEmail = rawEmail.trim().toLowerCase();
+    const current = await readSubscribersFromDb();
+    const filtered = current.filter((s) => s.email !== cleanEmail);
+    if (filtered.length === current.length) {
+      return res.status(404).json({ success: false, error: 'Subscriber not found.' });
+    }
+
+    const saved = await writeSubscribersToDb(filtered);
+    const active = saved.filter((s) => s.status !== 'unsubscribed').length;
+    return res.json({
+      success: true,
+      subscribers: saved,
+      summary: { total: saved.length, active, unsubscribed: saved.length - active },
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
   }
 });
 

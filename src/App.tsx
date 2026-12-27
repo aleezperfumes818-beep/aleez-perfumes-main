@@ -49,6 +49,7 @@ const AdminProducts = lazy(() => import('./admin/AdminProducts').then((m) => ({ 
 const AdminCategories = lazy(() => import('./admin/AdminCategories').then((m) => ({ default: m.AdminCategories })));
 const AdminOrders = lazy(() => import('./admin/AdminOrders').then((m) => ({ default: m.AdminOrders })));
 const AdminCoupons = lazy(() => import('./admin/AdminCoupons').then((m) => ({ default: m.AdminCoupons })));
+const AdminSubscribers = lazy(() => import('./admin/AdminSubscribers').then((m) => ({ default: m.AdminSubscribers })));
 const AdminTeam = lazy(() => import('./admin/AdminTeam').then((m) => ({ default: m.AdminTeam })));
 const AdminSettings = lazy(() => import('./admin/AdminSettings').then((m) => ({ default: m.AdminSettings })));
 const AdminHomepage = lazy(() => import('./admin/AdminHomepage').then((m) => ({ default: m.AdminHomepage })));
@@ -98,6 +99,7 @@ const MainContent: React.FC = () => {
                 <Route path="/admin/categories" element={<AdminCategories />} />
                 <Route path="/admin/orders" element={<AdminOrders />} />
                 <Route path="/admin/coupons" element={<AdminCoupons />} />
+                <Route path="/admin/subscribers" element={<AdminSubscribers />} />
                 <Route path="/admin/homepage" element={<AdminHomepage />} />
                 <Route path="/admin/signature" element={<AdminSignature />} />
                 <Route path="/admin/pages" element={<AdminPages />} />
