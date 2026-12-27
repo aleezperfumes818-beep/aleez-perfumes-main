@@ -5,15 +5,31 @@ interface LoadingScreenProps {
   minDuration?: number;
 }
 
+const INTRO_SEEN_KEY = 'aleez_intro_seen';
+
 export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   onFinish,
-  minDuration = 1200,
+  minDuration = 650,
 }) => {
+  const [shouldShow] = useState(() => {
+    try {
+      return sessionStorage.getItem(INTRO_SEEN_KEY) !== '1';
+    } catch {
+      return false;
+    }
+  });
   const [progress, setProgress] = useState(0);
   const [isFadingOut, setIsFadingOut] = useState(false);
-  const [isRemoved, setIsRemoved] = useState(false);
+  const [isRemoved, setIsRemoved] = useState(!shouldShow);
 
   useEffect(() => {
+    if (!shouldShow) return;
+    try {
+      sessionStorage.setItem(INTRO_SEEN_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+
     const startTime = Date.now();
 
     const interval = setInterval(() => {
@@ -27,12 +43,12 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         setTimeout(() => {
           setIsRemoved(true);
           if (onFinish) onFinish();
-        }, 500);
+        }, 350);
       }
     }, 25);
 
     return () => clearInterval(interval);
-  }, [minDuration, onFinish]);
+  }, [shouldShow, minDuration, onFinish]);
 
   if (isRemoved) return null;
 

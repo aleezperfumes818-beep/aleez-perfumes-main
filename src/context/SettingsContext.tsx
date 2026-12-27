@@ -1,7 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { StoreSettings } from '../types';
 import { dbService } from '../lib/supabase';
-import { initialSettings } from '../lib/initialData';
 
 interface SettingsContextType {
   settings: StoreSettings;
@@ -13,12 +12,12 @@ interface SettingsContextType {
 const SettingsContext = createContext<SettingsContextType | undefined>(undefined);
 
 export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [settings, setSettings] = useState<StoreSettings>(initialSettings);
+  const [settings, setSettings] = useState<StoreSettings>(() => dbService.getCachedSettings());
 
   useEffect(() => {
     const loadSettings = async () => {
       try {
-        const data = await dbService.getSettings();
+        const data = await dbService.getSettings(true);
         setSettings(data);
       } catch (err) {
         console.warn('Could not load settings:', err);

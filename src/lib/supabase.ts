@@ -64,6 +64,124 @@ const withTimeout = <T>(promise: PromiseLike<T>, timeoutMs = 8000): Promise<T> =
   ]);
 };
 
+// Lightweight in-memory TTL cache + in-flight deduplication to avoid duplicate fetches & stale flashes
+const CACHE_TTL_MS = 30_000;
+const memoryCache = new Map<string, { data: any; ts: number }>();
+const inflightRequests = new Map<string, Promise<any>>();
+
+const getMemoryCache = <T>(key: string): T | null => {
+  const entry = memoryCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.ts > CACHE_TTL_MS) {
+    memoryCache.delete(key);
+    return null;
+  }
+  return entry.data as T;
+};
+
+const setMemoryCache = <T>(key: string, data: T): void => {
+  memoryCache.set(key, { data, ts: Date.now() });
+};
+
+const invalidateMemoryCache = (key: string): void => {
+  memoryCache.delete(key);
+};
+
+const dedupeInflight = <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+  const existing = inflightRequests.get(key);
+  if (existing) return existing as Promise<T>;
+  const promise = fn().finally(() => {
+    inflightRequests.delete(key);
+  });
+  inflightRequests.set(key, promise);
+  return promise;
+};
+
+const stripSettingSecrets = (raw: any): StoreSettings => {
+  const merged: any = { ...initialSettings, ...(raw || {}) };
+  delete merged.shiprocket_email;
+  delete merged.shiprocket_password;
+  delete merged.shiprocket;
+  delete merged.whatsapp_access_token;
+  delete merged.whatsapp_phone_number_id;
+  delete merged.whatsapp_bsp_api_key;
+  delete merged.whatsapp_bsp_endpoint;
+  delete merged.razorpay_key_secret;
+  delete merged.phonepe_client_secret;
+  delete merged.phonepe_salt_key;
+  return merged as StoreSettings;
+};
+
+const mergeHomepageWithDefaults = (raw: any): HomepageContent => {
+  const merged: HomepageContent = {
+    ...initialHomepageContent,
+    ...(raw || {}),
+    hero: {
+      ...initialHomepageContent.hero,
+      ...(raw?.hero || {}),
+      trust_badges: raw?.hero?.trust_badges || initialHomepageContent.hero.trust_badges,
+    },
+    spotlight: { ...initialHomepageContent.spotlight, ...(raw?.spotlight || {}) },
+    specialties: {
+      ...initialHomepageContent.specialties,
+      ...(raw?.specialties || {}),
+      cards: raw?.specialties?.cards || initialHomepageContent.specialties.cards,
+    },
+    masterclass_squircles: {
+      ...initialHomepageContent.masterclass_squircles!,
+      ...(raw?.masterclass_squircles || {}),
+      cards: raw?.masterclass_squircles?.cards || initialHomepageContent.masterclass_squircles!.cards,
+    },
+    scented_delights: {
+      ...initialHomepageContent.scented_delights!,
+      ...(raw?.scented_delights || {}),
+      cards: raw?.scented_delights?.cards || initialHomepageContent.scented_delights!.cards,
+    },
+    signature_fragrances: {
+      ...initialHomepageContent.signature_fragrances!,
+      ...(raw?.signature_fragrances || {}),
+      hotspots: raw?.signature_fragrances?.hotspots || initialHomepageContent.signature_fragrances!.hotspots,
+      carousel_product_ids:
+        raw?.signature_fragrances?.carousel_product_ids ||
+        initialHomepageContent.signature_fragrances!.carousel_product_ids,
+    },
+    bestsellers_section: { ...initialHomepageContent.bestsellers_section, ...(raw?.bestsellers_section || {}) },
+    bespoke_studio: {
+      ...initialHomepageContent.bespoke_studio,
+      ...(raw?.bespoke_studio || {}),
+      notes: raw?.bespoke_studio?.notes || initialHomepageContent.bespoke_studio.notes,
+    },
+    pillars: raw?.pillars || initialHomepageContent.pillars,
+    newsletter: { ...initialHomepageContent.newsletter, ...(raw?.newsletter || {}) },
+  };
+  if (merged.hero?.secondary_btn_text && /bespoke/i.test(merged.hero.secondary_btn_text)) {
+    merged.hero.secondary_btn_text = 'Custom Fragrance';
+  }
+  return merged;
+};
+
+const mapProductRecord = (p: any): Product => {
+  const parsed = parseSizeMetadata(p.description);
+  const p50 = parsed.price_50ml ?? (p.price_50ml !== undefined && p.price_50ml !== null ? Number(p.price_50ml) : Number(p.price));
+  const sp50 = parsed.sale_price_50ml !== undefined ? parsed.sale_price_50ml : (p.sale_price_50ml !== undefined && p.sale_price_50ml !== null ? Number(p.sale_price_50ml) : (p.sale_price ? Number(p.sale_price) : null));
+  const p100 = parsed.price_100ml ?? (p.price_100ml !== undefined && p.price_100ml !== null ? Number(p.price_100ml) : Math.round(p50 * 1.6));
+  const sp100 = parsed.sale_price_100ml !== undefined ? parsed.sale_price_100ml : (p.sale_price_100ml !== undefined && p.sale_price_100ml !== null ? Number(p.sale_price_100ml) : null);
+  return {
+    ...p,
+    description: parsed.cleanDescription,
+    price: p50,
+    sale_price: sp50,
+    price_50ml: p50,
+    sale_price_50ml: sp50,
+    price_100ml: p100,
+    sale_price_100ml: sp100,
+    size_options: parsed.size_options,
+    size_selector_type: parsed.size_selector_type,
+    volume_label: parsed.volume_label,
+    images: p.product_images || p.images || [],
+  };
+};
+
 // Helper to retrieve current session Authorization headers for admin API calls
 export const getAuthHeaders = async (): Promise<Record<string, string>> => {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -143,76 +261,68 @@ export function encodeSizeMetadata(
 
 // Database Service Layer
 export const dbService = {
+  // --- SYNCHRONOUS CACHE READERS (prevent flashing old hardcoded defaults) ---
+  getCachedProducts(): Product[] {
+    const mem = getMemoryCache<Product[]>('products');
+    if (mem && mem.length > 0) return mem;
+    const stored = getFromStorage<Product[]>(STORAGE_KEYS.PRODUCTS, []);
+    if (Array.isArray(stored) && stored.length > 0) return stored.map(mapProductRecord);
+    return initialProducts;
+  },
+
+  getCachedCategories(): Category[] {
+    const mem = getMemoryCache<Category[]>('categories');
+    if (mem && mem.length > 0) return mem;
+    const stored = getFromStorage<Category[]>(STORAGE_KEYS.CATEGORIES, []);
+    if (Array.isArray(stored) && stored.length > 0) return stored;
+    return initialCategories;
+  },
+
+  getCachedSettings(): StoreSettings {
+    const mem = getMemoryCache<StoreSettings>('settings');
+    if (mem) return mem;
+    const stored = getFromStorage<StoreSettings | null>(STORAGE_KEYS.SETTINGS, null);
+    return stripSettingSecrets(stored);
+  },
+
+  getCachedHomepageContent(): HomepageContent {
+    const mem = getMemoryCache<HomepageContent>('homepage');
+    if (mem) return mem;
+    const stored = getFromStorage<HomepageContent | null>(STORAGE_KEYS.HOMEPAGE, null);
+    return mergeHomepageWithDefaults(stored);
+  },
+
   // --- PRODUCTS ---
-  async getProducts(): Promise<Product[]> {
-    if (supabase) {
-      try {
-        const { data, error } = await withTimeout(
-          supabase
-            .from('products')
-            .select('*, product_images(*)')
-            .order('created_at', { ascending: false })
-        );
-
-        if (!error && data && data.length > 0) {
-          const mapped = data.map((p) => {
-            const parsed = parseSizeMetadata(p.description);
-            const p50 = parsed.price_50ml ?? (p.price_50ml !== undefined && p.price_50ml !== null ? Number(p.price_50ml) : Number(p.price));
-            const sp50 = parsed.sale_price_50ml !== undefined ? parsed.sale_price_50ml : (p.sale_price_50ml !== undefined && p.sale_price_50ml !== null ? Number(p.sale_price_50ml) : (p.sale_price ? Number(p.sale_price) : null));
-            const p100 = parsed.price_100ml ?? (p.price_100ml !== undefined && p.price_100ml !== null ? Number(p.price_100ml) : Math.round(p50 * 1.6));
-            const sp100 = parsed.sale_price_100ml !== undefined ? parsed.sale_price_100ml : (p.sale_price_100ml !== undefined && p.sale_price_100ml !== null ? Number(p.sale_price_100ml) : null);
-            return {
-              ...p,
-              description: parsed.cleanDescription,
-              price: p50,
-              sale_price: sp50,
-              price_50ml: p50,
-              sale_price_50ml: sp50,
-              price_100ml: p100,
-              sale_price_100ml: sp100,
-              size_options: parsed.size_options,
-              size_selector_type: parsed.size_selector_type,
-              volume_label: parsed.volume_label,
-              images: p.product_images || [],
-            };
-          });
-
-          // Also preserve locally created products that may still be syncing
-          const localStored = getFromStorage<Product[]>(STORAGE_KEYS.PRODUCTS, []);
-          const merged = [...mapped];
-          for (const lp of localStored) {
-            if (!merged.some((m) => m.id === lp.id || m.slug === lp.slug)) {
-              merged.push(lp);
-            }
-          }
-
-          saveToStorage(STORAGE_KEYS.PRODUCTS, merged);
-          return merged;
-        }
-      } catch (err) {
-        console.warn('Supabase fetch products failed, falling back to local store', err);
-      }
+  async getProducts(force = false): Promise<Product[]> {
+    if (!force) {
+      const mem = getMemoryCache<Product[]>('products');
+      if (mem) return mem;
     }
-    const local = getFromStorage<Product[]>(STORAGE_KEYS.PRODUCTS, initialProducts);
-    return local.map((p) => {
-      const parsed = parseSizeMetadata(p.description);
-      const p50 = parsed.price_50ml ?? (p.price_50ml !== undefined && p.price_50ml !== null ? Number(p.price_50ml) : Number(p.price));
-      const sp50 = parsed.sale_price_50ml !== undefined ? parsed.sale_price_50ml : (p.sale_price_50ml !== undefined && p.sale_price_50ml !== null ? Number(p.sale_price_50ml) : (p.sale_price ? Number(p.sale_price) : null));
-      const p100 = parsed.price_100ml ?? (p.price_100ml !== undefined && p.price_100ml !== null ? Number(p.price_100ml) : Math.round(p50 * 1.6));
-      const sp100 = parsed.sale_price_100ml !== undefined ? parsed.sale_price_100ml : (p.sale_price_100ml !== undefined && p.sale_price_100ml !== null ? Number(p.sale_price_100ml) : null);
-      return {
-        ...p,
-        description: parsed.cleanDescription,
-        price: p50,
-        sale_price: sp50,
-        price_50ml: p50,
-        sale_price_50ml: sp50,
-        price_100ml: p100,
-        sale_price_100ml: sp100,
-        size_options: parsed.size_options,
-        size_selector_type: parsed.size_selector_type,
-        volume_label: parsed.volume_label,
-      };
+
+    return dedupeInflight('products', async () => {
+      if (supabase) {
+        try {
+          const { data, error } = await withTimeout(
+            supabase
+              .from('products')
+              .select('*, product_images(*)')
+              .order('created_at', { ascending: false })
+          );
+
+          if (!error && data && data.length > 0) {
+            const mapped = data.map(mapProductRecord);
+            // Trust live database as source of truth so deleted/renamed products never resurrect
+            saveToStorage(STORAGE_KEYS.PRODUCTS, mapped);
+            setMemoryCache('products', mapped);
+            return mapped;
+          }
+        } catch (err) {
+          console.warn('Supabase fetch products failed, falling back to local store', err);
+        }
+      }
+      const local = getFromStorage<Product[]>(STORAGE_KEYS.PRODUCTS, initialProducts).map(mapProductRecord);
+      setMemoryCache('products', local);
+      return local;
     });
   },
 
@@ -401,16 +511,19 @@ export const dbService = {
       sale_price_100ml: sp100,
     };
 
-    // 2. Update local storage cache
-    const existingIdx = products.findIndex(
+    // 2. Update local storage & memory cache
+    const nextProducts = [...products];
+    const existingIdx = nextProducts.findIndex(
       (p) => p.id === updatedProduct.id || (product.id && p.id === product.id) || p.slug === updatedProduct.slug
     );
     if (existingIdx >= 0) {
-      products[existingIdx] = updatedProduct;
+      nextProducts[existingIdx] = updatedProduct;
     } else {
-      products.unshift(updatedProduct);
+      nextProducts.unshift(updatedProduct);
     }
-    saveToStorage(STORAGE_KEYS.PRODUCTS, products);
+    saveToStorage(STORAGE_KEYS.PRODUCTS, nextProducts);
+    invalidateMemoryCache('products');
+    setMemoryCache('products', nextProducts);
 
     return updatedProduct;
   },
@@ -423,9 +536,9 @@ export const dbService = {
       console.warn('Backend delete product unreachable:', err);
     }
 
-    let products = await this.getProducts();
-    products = products.filter((p) => p.id !== id);
+    const products = (await this.getProducts(true)).filter((p) => p.id !== id);
     saveToStorage(STORAGE_KEYS.PRODUCTS, products);
+    setMemoryCache('products', products);
 
     if (supabase) {
       try {
@@ -435,6 +548,7 @@ export const dbService = {
         console.warn('Could not delete product in Supabase directly:', err);
       }
     }
+    invalidateMemoryCache('products');
     return true;
   },
 
@@ -455,25 +569,35 @@ export const dbService = {
   },
 
   // --- CATEGORIES ---
-  async getCategories(): Promise<Category[]> {
-    if (supabase) {
-      try {
-        const { data, error } = await withTimeout(
-          supabase
-            .from('categories')
-            .select('*')
-            .order('display_order', { ascending: true })
-        );
-
-        if (!error && data && data.length > 0) {
-          saveToStorage(STORAGE_KEYS.CATEGORIES, data);
-          return data;
-        }
-      } catch (err) {
-        console.warn('Supabase fetch categories failed, falling back', err);
-      }
+  async getCategories(force = false): Promise<Category[]> {
+    if (!force) {
+      const mem = getMemoryCache<Category[]>('categories');
+      if (mem) return mem;
     }
-    return getFromStorage<Category[]>(STORAGE_KEYS.CATEGORIES, initialCategories);
+
+    return dedupeInflight('categories', async () => {
+      if (supabase) {
+        try {
+          const { data, error } = await withTimeout(
+            supabase
+              .from('categories')
+              .select('*')
+              .order('display_order', { ascending: true })
+          );
+
+          if (!error && data && data.length > 0) {
+            saveToStorage(STORAGE_KEYS.CATEGORIES, data);
+            setMemoryCache('categories', data);
+            return data;
+          }
+        } catch (err) {
+          console.warn('Supabase fetch categories failed, falling back', err);
+        }
+      }
+      const fallback = getFromStorage<Category[]>(STORAGE_KEYS.CATEGORIES, initialCategories);
+      setMemoryCache('categories', fallback);
+      return fallback;
+    });
   },
 
   async saveCategory(category: Partial<Category>): Promise<Category> {
@@ -550,15 +674,17 @@ export const dbService = {
       }
     }
 
-    const existingIdx = categories.findIndex(
+    const nextCategories = [...categories];
+    const existingIdx = nextCategories.findIndex(
       (c) => c.id === updatedCategory.id || (category.id && c.id === category.id) || c.slug === updatedCategory.slug
     );
     if (existingIdx >= 0) {
-      categories[existingIdx] = updatedCategory;
+      nextCategories[existingIdx] = updatedCategory;
     } else {
-      categories.push(updatedCategory);
+      nextCategories.push(updatedCategory);
     }
-    saveToStorage(STORAGE_KEYS.CATEGORIES, categories);
+    saveToStorage(STORAGE_KEYS.CATEGORIES, nextCategories);
+    setMemoryCache('categories', nextCategories);
 
     return updatedCategory;
   },
@@ -571,9 +697,9 @@ export const dbService = {
       console.warn('Backend delete category unreachable:', err);
     }
 
-    let categories = await this.getCategories();
-    categories = categories.filter((c) => c.id !== id);
+    const categories = (await this.getCategories(true)).filter((c) => c.id !== id);
     saveToStorage(STORAGE_KEYS.CATEGORIES, categories);
+    setMemoryCache('categories', categories);
 
     if (supabase) {
       try {
@@ -582,6 +708,7 @@ export const dbService = {
         console.warn('Could not delete category in Supabase:', err);
       }
     }
+    invalidateMemoryCache('categories');
     return true;
   },
 
@@ -715,56 +842,44 @@ export const dbService = {
   },
 
   // --- SETTINGS ---
-  async getSettings(): Promise<StoreSettings> {
-    const stripSecrets = (raw: any): StoreSettings => {
-      const merged: any = { ...initialSettings, ...(raw || {}) };
-      delete merged.shiprocket_email;
-      delete merged.shiprocket_password;
-      delete merged.shiprocket;
-      delete merged.whatsapp_access_token;
-      delete merged.whatsapp_phone_number_id;
-      delete merged.whatsapp_bsp_api_key;
-      delete merged.whatsapp_bsp_endpoint;
-      delete merged.razorpay_key_secret;
-      delete merged.phonepe_client_secret;
-      delete merged.phonepe_salt_key;
-      return merged as StoreSettings;
-    };
-
-    if (supabase) {
-      try {
-        const { data, error } = await withTimeout(
-          supabase
-            .from('store_settings')
-            .select('value')
-            .eq('key', 'general')
-            .single()
-        );
-
-        if (!error && data && data.value) {
-          return stripSecrets(data.value);
-        }
-      } catch (err) {
-        console.warn('Supabase fetch settings failed, using stored/default', err);
-      }
+  async getSettings(force = false): Promise<StoreSettings> {
+    if (!force) {
+      const mem = getMemoryCache<StoreSettings>('settings');
+      if (mem) return mem;
     }
-    return stripSecrets(getFromStorage<StoreSettings>(STORAGE_KEYS.SETTINGS, initialSettings));
+
+    return dedupeInflight('settings', async () => {
+      if (supabase) {
+        try {
+          const { data, error } = await withTimeout(
+            supabase
+              .from('store_settings')
+              .select('value')
+              .eq('key', 'general')
+              .single()
+          );
+
+          if (!error && data && data.value) {
+            const clean = stripSettingSecrets(data.value);
+            saveToStorage(STORAGE_KEYS.SETTINGS, clean);
+            setMemoryCache('settings', clean);
+            return clean;
+          }
+        } catch (err) {
+          console.warn('Supabase fetch settings failed, using stored/default', err);
+        }
+      }
+      const fallback = stripSettingSecrets(getFromStorage<StoreSettings>(STORAGE_KEYS.SETTINGS, initialSettings));
+      setMemoryCache('settings', fallback);
+      return fallback;
+    });
   },
 
   async saveSettings(settings: Partial<StoreSettings>): Promise<StoreSettings> {
     const current = await this.getSettings();
-    const updated: any = { ...current, ...settings };
-    delete updated.shiprocket_email;
-    delete updated.shiprocket_password;
-    delete updated.shiprocket;
-    delete updated.whatsapp_access_token;
-    delete updated.whatsapp_phone_number_id;
-    delete updated.whatsapp_bsp_api_key;
-    delete updated.whatsapp_bsp_endpoint;
-    delete updated.razorpay_key_secret;
-    delete updated.phonepe_client_secret;
-    delete updated.phonepe_salt_key;
+    const updated = stripSettingSecrets({ ...current, ...settings });
     saveToStorage(STORAGE_KEYS.SETTINGS, updated);
+    setMemoryCache('settings', updated);
 
     let savedRemote = false;
     try {
@@ -794,73 +909,37 @@ export const dbService = {
   },
 
   // --- HOMEPAGE CONTENT ---
-  async getHomepageContent(): Promise<HomepageContent> {
-    const mergeWithDefaults = (raw: any): HomepageContent => {
-      const merged: HomepageContent = {
-        ...initialHomepageContent,
-        ...(raw || {}),
-        hero: {
-          ...initialHomepageContent.hero,
-          ...(raw?.hero || {}),
-          trust_badges: raw?.hero?.trust_badges || initialHomepageContent.hero.trust_badges,
-        },
-        spotlight: { ...initialHomepageContent.spotlight, ...(raw?.spotlight || {}) },
-        specialties: {
-          ...initialHomepageContent.specialties,
-          ...(raw?.specialties || {}),
-          cards: raw?.specialties?.cards || initialHomepageContent.specialties.cards,
-        },
-        masterclass_squircles: {
-          ...initialHomepageContent.masterclass_squircles!,
-          ...(raw?.masterclass_squircles || {}),
-          cards: raw?.masterclass_squircles?.cards || initialHomepageContent.masterclass_squircles!.cards,
-        },
-        scented_delights: {
-          ...initialHomepageContent.scented_delights!,
-          ...(raw?.scented_delights || {}),
-          cards: raw?.scented_delights?.cards || initialHomepageContent.scented_delights!.cards,
-        },
-        signature_fragrances: {
-          ...initialHomepageContent.signature_fragrances!,
-          ...(raw?.signature_fragrances || {}),
-          hotspots: raw?.signature_fragrances?.hotspots || initialHomepageContent.signature_fragrances!.hotspots,
-          carousel_product_ids:
-            raw?.signature_fragrances?.carousel_product_ids ||
-            initialHomepageContent.signature_fragrances!.carousel_product_ids,
-        },
-        bestsellers_section: { ...initialHomepageContent.bestsellers_section, ...(raw?.bestsellers_section || {}) },
-        bespoke_studio: {
-          ...initialHomepageContent.bespoke_studio,
-          ...(raw?.bespoke_studio || {}),
-          notes: raw?.bespoke_studio?.notes || initialHomepageContent.bespoke_studio.notes,
-        },
-        pillars: raw?.pillars || initialHomepageContent.pillars,
-        newsletter: { ...initialHomepageContent.newsletter, ...(raw?.newsletter || {}) },
-      };
-      if (merged.hero?.secondary_btn_text && /bespoke/i.test(merged.hero.secondary_btn_text)) {
-        merged.hero.secondary_btn_text = 'Custom Fragrance';
-      }
-      return merged;
-    };
-
-    if (supabase) {
-      try {
-        const { data, error } = await withTimeout(
-          supabase
-            .from('store_settings')
-            .select('value')
-            .eq('key', 'homepage')
-            .single()
-        );
-
-        if (!error && data && data.value) {
-          return mergeWithDefaults(data.value);
-        }
-      } catch (err) {
-        console.warn('Supabase fetch homepage content failed, using local/default:', err);
-      }
+  async getHomepageContent(force = false): Promise<HomepageContent> {
+    if (!force) {
+      const mem = getMemoryCache<HomepageContent>('homepage');
+      if (mem) return mem;
     }
-    return mergeWithDefaults(getFromStorage<HomepageContent>(STORAGE_KEYS.HOMEPAGE, initialHomepageContent));
+
+    return dedupeInflight('homepage', async () => {
+      if (supabase) {
+        try {
+          const { data, error } = await withTimeout(
+            supabase
+              .from('store_settings')
+              .select('value')
+              .eq('key', 'homepage')
+              .single()
+          );
+
+          if (!error && data && data.value) {
+            const merged = mergeHomepageWithDefaults(data.value);
+            saveToStorage(STORAGE_KEYS.HOMEPAGE, merged);
+            setMemoryCache('homepage', merged);
+            return merged;
+          }
+        } catch (err) {
+          console.warn('Supabase fetch homepage content failed, using local/default:', err);
+        }
+      }
+      const fallback = mergeHomepageWithDefaults(getFromStorage<HomepageContent>(STORAGE_KEYS.HOMEPAGE, initialHomepageContent));
+      setMemoryCache('homepage', fallback);
+      return fallback;
+    });
   },
 
   async saveHomepageContent(content: Partial<HomepageContent>): Promise<HomepageContent> {
@@ -908,6 +987,7 @@ export const dbService = {
       newsletter: { ...initialHomepageContent.newsletter, ...current.newsletter, ...(content.newsletter || {}) },
     };
     saveToStorage(STORAGE_KEYS.HOMEPAGE, updated);
+    setMemoryCache('homepage', updated);
 
     // Call backend API if running
     try {

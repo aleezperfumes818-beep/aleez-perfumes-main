@@ -25,7 +25,7 @@ import { SignatureFragrances } from '../components/ui/SignatureFragrances';
 import { HomeReviewsStrip } from '../components/HomeReviewsStrip';
 import { Product, Category, HomepageContent } from '../types';
 import { dbService } from '../lib/supabase';
-import { initialHomepageContent, initialProducts, initialCategories } from '../lib/initialData';
+import { initialHomepageContent } from '../lib/initialData';
 import { useSettings } from '../context/SettingsContext';
 import { useCart } from '../context/CartContext';
 import { FALLBACK_HERO_VIDEO, FALLBACK_PERFUME_IMAGE, onImageErrorFallback } from '../lib/media';
@@ -40,31 +40,13 @@ const pillarIcons: Record<string, React.FC<{ className?: string }>> = {
 };
 
 export const HomePage: React.FC = () => {
-  const [content, setContent] = useState<HomepageContent>(initialHomepageContent);
-  const [products, setProducts] = useState<Product[]>(() => {
-    try {
-      const cached = localStorage.getItem('aleez_products');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.filter((p: Product) => p.is_active);
-        }
-      }
-    } catch (e) {}
-    return initialProducts.filter((p: Product) => p.is_active);
-  });
-  const [categories, setCategories] = useState<Category[]>(() => {
-    try {
-      const cached = localStorage.getItem('aleez_categories');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.filter((c: Category) => c.is_active);
-        }
-      }
-    } catch (e) {}
-    return initialCategories.filter((c: Category) => c.is_active);
-  });
+  const [content, setContent] = useState<HomepageContent>(() => dbService.getCachedHomepageContent());
+  const [products, setProducts] = useState<Product[]>(() =>
+    dbService.getCachedProducts().filter((p) => p.is_active)
+  );
+  const [categories, setCategories] = useState<Category[]>(() =>
+    dbService.getCachedCategories().filter((c) => c.is_active)
+  );
   const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(false);
   const [isPlaying, setIsPlaying] = useState(true);
@@ -72,7 +54,7 @@ export const HomePage: React.FC = () => {
   const [videoReady, setVideoReady] = useState(false);
   const [videoFailed, setVideoFailed] = useState(false);
   const [heroVideoSrc, setHeroVideoSrc] = useState<string>(
-    initialHomepageContent.hero.video_url || FALLBACK_HERO_VIDEO
+    () => dbService.getCachedHomepageContent().hero.video_url || FALLBACK_HERO_VIDEO
   );
   const [selectedSpotlightSize, setSelectedSpotlightSize] = useState<string>('50ml');
   const [spotlightAdded, setSpotlightAdded] = useState(false);
@@ -156,9 +138,9 @@ export const HomePage: React.FC = () => {
     const fetchData = async () => {
       try {
         const [prodData, catData, homeData] = await Promise.allSettled([
-          dbService.getProducts(),
-          dbService.getCategories(),
-          dbService.getHomepageContent(),
+          dbService.getProducts(true),
+          dbService.getCategories(true),
+          dbService.getHomepageContent(true),
         ]);
         if (prodData.status === 'fulfilled') {
           setProducts(prodData.value.filter((p) => p.is_active));

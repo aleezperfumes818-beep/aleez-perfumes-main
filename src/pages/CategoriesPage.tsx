@@ -5,11 +5,13 @@ import { Category } from '../types';
 import { dbService } from '../lib/supabase';
 
 export const CategoriesPage: React.FC = () => {
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [categories, setCategories] = useState<Category[]>(() =>
+    dbService.getCachedCategories().filter((c) => c.is_active)
+  );
+  const [loading, setLoading] = useState(() => categories.length === 0);
 
   useEffect(() => {
-    dbService.getCategories().then((data) => {
+    dbService.getCategories(true).then((data) => {
       setCategories(data.filter((c) => c.is_active));
       setLoading(false);
     });

@@ -6,20 +6,52 @@ import { EcommerceProductPage } from '../components/ui/EcommerceProductPage';
 
 export const ProductDetailPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
-  const [product, setProduct] = useState<Product | null>(null);
-  const [relatedProducts, setRelatedProducts] = useState<Product[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [product, setProduct] = useState<Product | null>(() => {
+    if (!slug) return null;
+    return dbService.getCachedProducts().find((p) => p.slug === slug && p.is_active) || null;
+  });
+  const [relatedProducts, setRelatedProducts] = useState<Product[]>(() => {
+    if (!slug) return [];
+    const cached = dbService.getCachedProducts();
+    const cur = cached.find((p) => p.slug === slug && p.is_active);
+    if (!cur) return [];
+    return cached
+      .filter((p) => p.id !== cur.id && p.category_id === cur.category_id && p.is_active)
+      .slice(0, 4);
+  });
+  const [loading, setLoading] = useState<boolean>(() => !product);
 
   useEffect(() => {
     const fetchProductData = async () => {
-      setLoading(true);
+      if (!slug) {
+        setLoading(false);
+        return;
+      }
+      const cachedProds = dbService.getCachedProducts();
+      const cachedCurrent = cachedProds.find((p) => p.slug === slug && p.is_active) || null;
+      if (cachedCurrent) {
+        setProduct(cachedCurrent);
+        setRelatedProducts(
+          cachedProds
+            .filter(
+              (p) =>
+                p.id !== cachedCurrent.id &&
+                p.category_id === cachedCurrent.category_id &&
+                p.is_active
+            )
+            .slice(0, 4)
+        );
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
+
       try {
-        if (!slug) return;
-        const currentProd = await dbService.getProductBySlug(slug);
+        const allProds = await dbService.getProducts();
+        const currentProd = allProds.find((p) => p.slug === slug && p.is_active) || null;
         setProduct(currentProd);
 
         if (currentProd) {
-          const allProds = await dbService.getProducts();
           const related = allProds
             .filter(
               (p) =>
@@ -29,6 +61,8 @@ export const ProductDetailPage: React.FC = () => {
             )
             .slice(0, 4);
           setRelatedProducts(related);
+        } else {
+          setRelatedProducts([]);
         }
       } catch (err) {
         console.error('Error fetching product details:', err);
