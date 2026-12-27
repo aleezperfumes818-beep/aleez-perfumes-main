@@ -207,6 +207,8 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
 
+REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated;
+
 -- Atomic stock decrement RPC restricted to service_role
 CREATE OR REPLACE FUNCTION public.decrement_product_stock(p_id UUID, p_qty INTEGER)
 RETURNS INTEGER AS $$
@@ -242,7 +244,7 @@ BEGIN
     NEW.updated_at = timezone('utc'::text, now());
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql SET search_path = public, pg_temp;
 
 CREATE TRIGGER trg_products_updated_at BEFORE UPDATE ON public.products FOR EACH ROW EXECUTE FUNCTION public.update_timestamp();
 CREATE TRIGGER trg_categories_updated_at BEFORE UPDATE ON public.categories FOR EACH ROW EXECUTE FUNCTION public.update_timestamp();
@@ -261,7 +263,7 @@ ALTER TABLE public.store_settings ENABLE ROW LEVEL SECURITY;
 
 -- Profiles: Users can view & update their own, Admins can view all
 CREATE POLICY "Users can read own profile" ON public.profiles FOR SELECT USING (auth.uid() = id OR public.is_admin());
-CREATE POLICY "Users can update own profile" ON public.profiles FOR UPDATE USING (auth.uid() = id OR public.is_admin());
+CREATE POLICY "Users can update own profile" ON public.profiles FOR UPDATE TO authenticated USING ((SELECT auth.uid()) = id OR public.is_admin()) WITH CHECK ((SELECT auth.uid()) = id OR public.is_admin());
 CREATE POLICY "Admins have full access to profiles" ON public.profiles FOR ALL USING (public.is_admin());
 
 -- Categories: Anyone can read active categories, Admins can manage all
