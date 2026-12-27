@@ -89,8 +89,8 @@ export const AdminProducts: React.FC = () => {
   const loadData = async () => {
     try {
       const [prodList, catList] = await Promise.all([
-        dbService.getProducts(),
-        dbService.getCategories(),
+        dbService.getProducts(true),
+        dbService.getCategories(true),
       ]);
       setProducts(prodList);
       setCategories(catList);

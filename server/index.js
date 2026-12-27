@@ -1660,9 +1660,12 @@ app.delete('/api/admin/products/:id', adminLimiter, requireAdmin, async (req, re
     if (!id || !isValidUUID(id)) return res.status(400).json({ error: 'Valid UUID product identifier is required.' });
 
     if (supabase) {
-      await supabase.from('product_images').delete().eq('product_id', id);
+      // product_images and wishlist cascade automatically; order_items sets product_id to NULL to preserve order history
       const { error } = await supabase.from('products').delete().eq('id', id);
-      if (error) return res.status(500).json({ error: error.message });
+      if (error) {
+        const statusCode = error.code === '23503' ? 409 : 500;
+        return res.status(statusCode).json({ error: error.message });
+      }
     }
 
     return res.json({ success: true, id });

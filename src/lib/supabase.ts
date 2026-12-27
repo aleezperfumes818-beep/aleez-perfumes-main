@@ -529,27 +529,46 @@ export const dbService = {
   },
 
   async deleteProduct(id: string): Promise<boolean> {
+    let deletedRemotely = false;
+    let backendUnreachable = false;
+
     try {
       const authHeaders = await getAuthHeaders();
-      await fetch(`/api/admin/products/${id}`, { method: 'DELETE', headers: authHeaders });
-    } catch (err) {
-      console.warn('Backend delete product unreachable:', err);
+      const res = await fetch(`/api/admin/products/${id}`, { method: 'DELETE', headers: authHeaders });
+      if (res.ok) {
+        deletedRemotely = true;
+      } else {
+        const errJson = await res.json().catch(() => ({}));
+        if (res.status === 404) {
+          backendUnreachable = true;
+        } else {
+          const apiErr: any = new Error(errJson.error || `Failed to delete product (HTTP ${res.status}).`);
+          apiErr.isServerError = true;
+          throw apiErr;
+        }
+      }
+    } catch (err: any) {
+      if (err?.isServerError) {
+        throw err;
+      }
+      backendUnreachable = true;
+      console.warn('Backend delete product unreachable, trying direct Supabase client:', err);
     }
 
-    const products = (await this.getProducts(true)).filter((p) => p.id !== id);
+    if (!deletedRemotely && backendUnreachable && supabase) {
+      // product_images and wishlist cascade; order_items sets product_id to NULL
+      const { error } = await supabase.from('products').delete().eq('id', id);
+      if (error) {
+        throw new Error(error.message || 'Could not delete product from database.');
+      }
+      deletedRemotely = true;
+    }
+
+    const products = (await this.getProducts(false)).filter((p) => p.id !== id);
     saveToStorage(STORAGE_KEYS.PRODUCTS, products);
     setMemoryCache('products', products);
-
-    if (supabase) {
-      try {
-        await supabase.from('product_images').delete().eq('product_id', id);
-        await supabase.from('products').delete().eq('id', id);
-      } catch (err) {
-        console.warn('Could not delete product in Supabase directly:', err);
-      }
-    }
     invalidateMemoryCache('products');
-    return true;
+    return deletedRemotely || !supabase;
   },
 
   async duplicateProduct(id: string): Promise<Product> {
